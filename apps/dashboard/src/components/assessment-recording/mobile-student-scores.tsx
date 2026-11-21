@@ -31,6 +31,8 @@ type Props = {
 	publicAccessGrant?: string | null;
 	/** Shown when no student matches the search. */
 	emptyMessage?: string;
+	/** Direction of the school's academic data (names, subjects). */
+	dir?: "ltr" | "rtl";
 };
 
 function countFilled(cells: ResultCell[]) {
@@ -63,6 +65,7 @@ export function MobileStudentScores({
 	publicToken,
 	publicAccessGrant,
 	emptyMessage = "No students match the current filters.",
+	dir,
 }: Props) {
 	const [openId, setOpenId] = useState<string | null>(null);
 	const listRef = useRef<HTMLOListElement>(null);
@@ -86,6 +89,7 @@ export function MobileStudentScores({
 			</p>
 			<ol
 				ref={listRef}
+				dir={dir}
 				aria-label="Students"
 				className="divide-y overflow-hidden rounded-md border bg-background"
 			>
@@ -159,6 +163,7 @@ export function MobileStudentScores({
 				termId={termId}
 				publicToken={publicToken}
 				publicAccessGrant={publicAccessGrant}
+				dir={dir}
 				onNavigate={(next) => {
 					const target = rows[next];
 					if (target) setOpenId(target.student.id);
@@ -241,9 +246,11 @@ function StudentScoreSheet({
 	termId,
 	publicToken,
 	publicAccessGrant,
+	dir,
 	onNavigate,
 	onClose,
 }: {
+	dir?: "ltr" | "rtl";
 	row: Row | null;
 	index: number;
 	count: number;
@@ -258,9 +265,10 @@ function StudentScoreSheet({
 	const bodyRef = useRef<HTMLDivElement>(null);
 	const closeRef = useRef<HTMLButtonElement>(null);
 	const returnFocusRef = useRef<HTMLElement | null>(null);
-	// Set when Enter on the last score moves on, so the next student's first
-	// score takes focus and entry continues without touching the screen.
-	const focusFirstOnChange = useRef(false);
+	// Score position to focus once the next student renders: the first score
+	// after Enter on the last one, or the same position after Previous/Next,
+	// so the keyboard stays up and entry continues.
+	const focusOnChange = useRef<number | null>(null);
 	const keyboardInset = useKeyboardInset(open);
 	const { setParams } = useStudentParams();
 	const studentId = row?.student.student?.id;
@@ -272,12 +280,27 @@ function StudentScoreSheet({
 	useEffect(() => {
 		if (!rowId) return;
 		bodyRef.current?.scrollTo({ top: 0 });
-		if (!focusFirstOnChange.current) return;
-		focusFirstOnChange.current = false;
-		bodyRef.current
-			?.querySelector<HTMLInputElement>("input[data-sheet-score]")
-			?.focus();
+		const position = focusOnChange.current;
+		if (position == null) return;
+		focusOnChange.current = null;
+		const inputs = bodyRef.current?.querySelectorAll<HTMLInputElement>(
+			"input[data-sheet-score]",
+		);
+		if (!inputs?.length) return;
+		inputs[Math.min(position, inputs.length - 1)]?.focus();
 	}, [rowId]);
+
+	/** Previous/Next: keep editing the same score position if one is focused. */
+	const moveTo = (next: number) => {
+		const active = document.activeElement;
+		focusOnChange.current =
+			active instanceof HTMLInputElement &&
+			active.dataset.sheetScore != null &&
+			bodyRef.current?.contains(active)
+				? Number(active.dataset.sheetScore)
+				: null;
+		onNavigate(next);
+	};
 
 	const focusNextScore = (from: HTMLInputElement) => {
 		const inputs = Array.from(
@@ -291,7 +314,7 @@ function StudentScoreSheet({
 			return;
 		}
 		if (hasNext) {
-			focusFirstOnChange.current = true;
+			focusOnChange.current = 0;
 			onNavigate(index + 1);
 		} else {
 			from.blur();
@@ -309,6 +332,7 @@ function StudentScoreSheet({
 		>
 			<SheetContent
 				side="bottom"
+				dir={dir}
 				hideClose
 				aria-describedby={undefined}
 				style={{
@@ -446,7 +470,7 @@ function StudentScoreSheet({
 								disabled={!hasPrevious}
 								// Keep the keyboard (and focused score) while moving on.
 								onMouseDown={(event) => event.preventDefault()}
-								onClick={() => onNavigate(index - 1)}
+								onClick={() => moveTo(index - 1)}
 							>
 								<ChevronLeft className="size-4 rtl:rotate-180" />
 								Previous
@@ -456,7 +480,7 @@ function StudentScoreSheet({
 								className="h-11 gap-1.5"
 								disabled={!hasNext}
 								onMouseDown={(event) => event.preventDefault()}
-								onClick={() => onNavigate(index + 1)}
+								onClick={() => moveTo(index + 1)}
 							>
 								Next
 								<ChevronRight className="size-4 rtl:rotate-180" />

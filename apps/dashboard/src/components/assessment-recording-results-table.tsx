@@ -1037,6 +1037,7 @@ function AssessmentRecordingWorkspace({
               termId={termId}
               publicToken={publicToken}
               publicAccessGrant={publicAccessGrant}
+              dir={academicDataDirection}
             />
           ) : (
             <div
