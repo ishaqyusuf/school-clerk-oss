@@ -3,25 +3,15 @@
 import {
 	focusScoreCell,
 	getScoreGridMove,
-	parseScoreInput,
 } from "@/components/assessment-recording/score-entry";
-import type { ScoreSaveRequest } from "@/components/assessment-recording/score-save-queue";
 import {
-	getScoreSaveQueue,
-	useScoreSaveEntry,
-} from "@/components/assessment-recording/score-save-status";
+	type ScoreResult,
+	useScoreEntry,
+} from "@/components/assessment-recording/use-score-entry";
 import { cn } from "@school-clerk/ui/cn";
 import { TableCell } from "@school-clerk/ui/table";
 import { Check } from "lucide-react";
 import { memo, useEffect, useRef, useState } from "react";
-
-type ScoreResult = {
-	id?: number | null;
-	obtained?: number | null;
-	percentageScore?: number | null;
-	studentTermFormId?: string | null;
-	studentId?: string | null;
-};
 
 type Props = {
 	assessmentId: number;
@@ -42,9 +32,6 @@ type Props = {
 	widthClass?: string;
 };
 
-const formatScore = (value: number | null | undefined) =>
-	value != null ? String(value) : "";
-
 export const AssessmentResultsScoreCell = memo(
 	function AssessmentResultsScoreCell({
 		assessmentId,
@@ -62,16 +49,27 @@ export const AssessmentResultsScoreCell = memo(
 		widthClass = "w-[70px] min-w-[70px] max-w-[70px]",
 	}: Props) {
 		const [isEditing, setIsEditing] = useState(false);
-		const canonicalValue = formatScore(result?.obtained);
-		const [localValue, setLocalValue] = useState<string>(canonicalValue);
-		const [invalidReason, setInvalidReason] = useState<string | null>(null);
-		const [justSaved, setJustSaved] = useState(false);
 		const inputRef = useRef<HTMLInputElement>(null);
-		const hasPendingLocalValueRef = useRef(false);
-		const invalidReasonRef = useRef<string | null>(null);
-		const lastCanonicalValueRef = useRef(canonicalValue);
-		const saveKey = `${studentTermFormId}:${assessmentId}`;
-		const queued = useScoreSaveEntry(saveKey);
+		const {
+			localValue,
+			invalidReason,
+			justSaved,
+			saveFailed,
+			saveRetrying,
+			statusMessage: cellTitle,
+			updateValue,
+			restoreSavedValue,
+			flush,
+		} = useScoreEntry({
+			assessmentId,
+			obtainable,
+			studentTermFormId,
+			studentId,
+			departmentSubjectId,
+			publicToken,
+			publicAccessGrant,
+			result,
+		});
 		const gridProps =
 			gridRow != null && gridCol != null
 				? { "data-score-row": gridRow, "data-score-col": gridCol }
@@ -83,114 +81,12 @@ export const AssessmentResultsScoreCell = memo(
 			inputRef.current?.select();
 		}, [isEditing]);
 
-		useEffect(() => {
-			if (canonicalValue === lastCanonicalValueRef.current) return;
-
-			lastCanonicalValueRef.current = canonicalValue;
-			if (!hasPendingLocalValueRef.current) {
-				setLocalValue(canonicalValue);
-			}
-		}, [canonicalValue]);
-
-		// A value still in the outbox (typed before a subject switch or reload)
-		// wins over the possibly stale server value.
-		useEffect(() => {
-			const pending = getScoreSaveQueue()?.getEntryState(saveKey);
-			if (!pending) return;
-			hasPendingLocalValueRef.current = true;
-			setLocalValue(formatScore(pending.value));
-		}, [saveKey]);
-
-		// The outbox only reports "saved" when nothing newer is queued for this cell.
-		useEffect(() => {
-			const queue = getScoreSaveQueue();
-			if (!queue) return;
-			let checkTimer: ReturnType<typeof setTimeout> | undefined;
-			const unsubscribe = queue.onSaved(saveKey, (saved) => {
-				// Keep text the user is still fixing; it was never queued.
-				if (invalidReasonRef.current) return;
-				hasPendingLocalValueRef.current = false;
-				setLocalValue(formatScore(saved.obtained));
-				setJustSaved(true);
-				clearTimeout(checkTimer);
-				checkTimer = setTimeout(() => setJustSaved(false), 1500);
-			});
-			return () => {
-				unsubscribe();
-				clearTimeout(checkTimer);
-			};
-		}, [saveKey]);
-
-		const buildRequest = (obtained: number | null): ScoreSaveRequest =>
-			publicToken
-				? {
-						kind: "public",
-						payload: {
-							id: result?.id,
-							obtained,
-							assessmentId,
-							studentTermId: studentTermFormId,
-							studentId: studentId ?? "",
-							departmentSubjectId,
-							token: publicToken,
-							accessGrant: publicAccessGrant,
-						},
-					}
-				: {
-						kind: "authenticated",
-						payload: {
-							id: result?.id,
-							obtained,
-							assessmentId,
-							studentTermId: studentTermFormId,
-							studentId: studentId ?? "",
-							departmentId: departmentSubjectId,
-						},
-					};
-
-		const setInvalid = (reason: string | null) => {
-			invalidReasonRef.current = reason;
-			setInvalidReason(reason);
-		};
-
-		const updateValue = (value: string) => {
-			setLocalValue(value);
-			setJustSaved(false);
-			hasPendingLocalValueRef.current = true;
-			const queue = getScoreSaveQueue();
-			const parsed = parseScoreInput(value, obtainable);
-			if (parsed.error) {
-				// Invalid input is never sent; drop any older unsent value too.
-				queue?.cancel(saveKey);
-				setInvalid(parsed.error);
-				return;
-			}
-			setInvalid(null);
-			queue?.enqueue(saveKey, buildRequest(parsed.value));
-		};
-
-		const restoreSavedValue = () => {
-			getScoreSaveQueue()?.cancel(saveKey);
-			hasPendingLocalValueRef.current = false;
-			setInvalid(null);
-			setLocalValue(canonicalValue);
-		};
-
-		const saveFailed = queued?.status === "failed";
-		const saveRetrying = queued?.status === "retrying";
 		const saveStateClassName = saveFailed
 			? "border border-destructive"
 			: saveRetrying
 				? "border border-amber-400/70 bg-amber-50/60 dark:border-amber-500/50 dark:bg-amber-950/20"
 				: undefined;
 		const invalidClassName = invalidReason ? "text-destructive" : undefined;
-		const cellTitle =
-			invalidReason ??
-			(saveFailed
-				? `Not saved: ${queued?.error ?? "the server rejected this score"}`
-				: saveRetrying
-					? "Not saved yet. Retrying automatically."
-					: undefined);
 
 		if (!isEditing) {
 			return (
@@ -254,7 +150,7 @@ export const AssessmentResultsScoreCell = memo(
 						value={localValue}
 						onBlur={() => {
 							// Leaving the cell sends right away; the outbox keeps retrying.
-							getScoreSaveQueue()?.flush(saveKey);
+							flush();
 							setTimeout(() => setIsEditing(false), 200);
 						}}
 						onChange={(event) => updateValue(event.target.value)}

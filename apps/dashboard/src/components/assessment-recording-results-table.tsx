@@ -5,6 +5,7 @@ import {
   MOBILE_SUBJECT_BAR_OFFSET,
   MobileSubjectBar,
 } from "@/components/assessment-recording/mobile-subject-bar";
+import { MobileStudentScores } from "@/components/assessment-recording/mobile-student-scores";
 import { RecordingActionsSheet } from "@/components/assessment-recording/recording-actions-sheet";
 import { AssessmentRecordingSkeleton } from "@/components/assessment-recording/recording-skeleton";
 import {
@@ -346,6 +347,9 @@ function AssessmentRecordingWorkspace({
   const singleSubjectProgress = singleSubject
     ? subjectFillingProgress.get(singleSubject.id)
     : null;
+  // Phones cannot fit full names beside several subjects' columns, so they
+  // list students and enter one student's scores at a time in a sheet.
+  const showStudentSheetList = !!isMobile && !singleSubject;
   const scoreColumnCount = visibleSubjects.reduce(
     (total, subject) => total + Math.max(subject.assessments.length, 1),
     0,
@@ -1027,7 +1031,15 @@ function AssessmentRecordingWorkspace({
             </div>
           </div>
 
-          <div
+          {showStudentSheetList ? (
+            <MobileStudentScores
+              rows={resultRows}
+              termId={termId}
+              publicToken={publicToken}
+              publicAccessGrant={publicAccessGrant}
+            />
+          ) : (
+            <div
             className="w-full rounded-md border bg-background"
             style={
               {
@@ -1082,7 +1094,8 @@ function AssessmentRecordingWorkspace({
                 </div>
               </>
             )}
-          </div>
+            </div>
+          )}
           <p className="hidden flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground md:flex">
             <span>
               <kbd className="rounded border px-1 font-code text-[11px]">
