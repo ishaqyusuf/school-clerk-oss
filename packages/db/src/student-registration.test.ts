@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { createStudentSchema } from "@school-clerk/utils/student-create-schema";
 import type { Prisma } from "./generated/client";
 import { createPreparedStudentRegistration, prepareStudentRegistration } from "./student-registration";
+import { enrollStudentInAcademicTermTransaction } from "./student-term-enrollment";
 
 function transaction({ finance = false, academics = true, configured = true } = {}) {
   const modules = ["STUDENT_MANAGEMENT", ...(academics ? ["ACADEMIC_PROGRAMS"] : []), ...(finance ? ["BILLING_FINANCE"] : [])];
@@ -22,6 +23,51 @@ function transaction({ finance = false, academics = true, configured = true } = 
 const actor = { schoolId: "school-1", userId: "user-1", bearer: "bearer-1" };
 const selection = { schoolSessionId: "session-1", sessionTermId: "term-1" };
 const input = () => createStudentSchema.parse({ name: "QA student", surname: "Test", gender: "Male", admissionType: "UNCLASSIFIED", classRoomId: "class-1" });
+
+test("enrolling an existing identity for its first admission assigns the configured form fee once", async () => {
+  for (const hasPriorEnrollment of [false, true]) {
+    const { tx } = transaction({ finance: true });
+    const forms: string[] = [];
+    const charges: string[] = [];
+    const result = await enrollStudentInAcademicTermTransaction({
+      ...tx,
+      $queryRaw: async () => [{ id: "student-1" }],
+      students: { findFirst: async () => ({ id: "student-1", gender: "Male" }) },
+      studentWithdrawal: { findMany: async () => [] },
+      sessionTerm: {
+        findFirst: async () => ({ id: "term-1", sessionId: "session-1", lifecycleStatus: "ACTIVE" }),
+        findMany: async () => [{ id: "term-1", sessionId: "session-1" }, { id: "previous", sessionId: "session-1" }],
+      },
+      studentSessionForm: { findMany: async () => [], create: async () => ({ id: "session-form" }) },
+      studentTermForm: {
+        findMany: async ({ where }: { where: { schoolProfileId?: string } }) => !where.schoolProfileId && hasPriorEnrollment
+          ? [{ schoolProfileId: actor.schoolId, sessionTermId: "previous" }] : [],
+        create: async ({ data }: { data: { admissionType: string } }) => {
+          forms.push(data.admissionType);
+          return { id: "term-form" };
+        },
+      },
+      financeItem: { findMany: async () => [{
+        id: "form-fee", name: "Admission form", amount: 1000, streamId: "fees", isActive: true,
+        collectable: true, studentAudience: "NEW_ADMISSIONS_ONLY", studentGenderAudience: "ALL_GENDERS",
+        schoolSessionId: "session-1", sessionTermId: "term-1", applicableClasses: [],
+      }] },
+      financeCharge: {
+        findFirst: async () => null,
+        create: async ({ data }: { data: { studentId: string; itemId: string } }) => {
+          expect(data.studentId).toBe("student-1");
+          charges.push(data.itemId);
+          return { id: "charge" };
+        },
+      },
+    } as unknown as DatabaseTransaction, actor, {
+      ...selection, studentId: "student-1", classroomDepartmentId: "class-1", classifyFirstAdmission: true,
+    });
+    expect(result.status).toBe("enrolled");
+    expect(forms).toEqual([hasPriorEnrollment ? "RETURNING" : "NEW_ADMISSION"]);
+    expect(charges).toEqual(hasPriorEnrollment ? [] : ["form-fee"]);
+  }
+});
 
 describe("registration module policy", () => {
   test("allows class registration without fees when Finance is disabled", async () => {

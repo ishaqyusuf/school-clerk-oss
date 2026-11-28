@@ -18,6 +18,7 @@ export class StudentTermEnrollmentError extends Error {
 export type StudentTermEnrollmentInput = {
   studentId: string; classroomDepartmentId: string; schoolSessionId: string; sessionTermId: string;
   studentSessionFormId?: string | null;
+  classifyFirstAdmission?: boolean;
 };
 
 export type StudentTermEnrollmentOptions = {
@@ -105,15 +106,17 @@ export async function enrollStudentInAcademicTermTransaction(tx: DatabaseTransac
         classroomDepartmentId: classroom.id,
       }, select: { id: true } })).id;
     }
+    const admissionType = input.classifyFirstAdmission && records.referenceCounts.size === 0
+      ? "NEW_ADMISSION" : "RETURNING";
     const termForm = await tx.studentTermForm.create({ data: {
       schoolProfileId: schoolId, schoolSessionId: input.schoolSessionId, sessionTermId: term.id,
       studentId: input.studentId, studentSessionFormId, classroomDepartmentId: classroom.id,
-      admissionType: "RETURNING",
+      admissionType,
     }, select: { id: true } });
     if (canAccessModules(resolveModuleAccess(context.school.moduleConfiguration), ["BILLING_FINANCE"])) await applyFeeHistoriesToStudentTermForm(tx, {
       schoolProfileId: schoolId, studentId: input.studentId, studentTermFormId: termForm.id,
       schoolSessionId: input.schoolSessionId, sessionTermId: term.id, classroomDepartmentId: classroom.id,
-      admissionType: "RETURNING", studentGender: records.student.gender,
+      admissionType, studentGender: records.student.gender,
     });
     if (options.recordActivity) {
       const author = await activityActorName(tx, actor.userId);

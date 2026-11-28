@@ -644,10 +644,15 @@ export const classroomRouter = createTRPCRouter({
         schoolSessionId: input,
       });
     }),
-  getCurrentSessionClassroom: classroomProcedure.query(async ({ input, ctx }) => {
-    return getClassrooms(ctx, {
-      schoolSessionId: ctx.profile.sessionId,
-    });
+  getCurrentSessionClassroom: classroomProcedure.query(async ({ ctx }) => {
+    if (!ctx.profile.schoolId || !ctx.profile.sessionId) {
+      return { data: [], meta: {} };
+    }
+    return getClassrooms(
+      ctx,
+      { schoolSessionId: ctx.profile.sessionId },
+      { activeOnly: true },
+    );
   }),
   getSchoolClassNames: classroomProcedure.query(async ({ ctx }) => {
     const classRooms = await ctx.db.classRoom.findMany({

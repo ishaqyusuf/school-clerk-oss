@@ -13,13 +13,16 @@ import { z } from "zod";
 
 export async function getClassrooms(
   { db, profile }: TRPCContext,
-  params: ClassroomQuery
+  params: ClassroomQuery,
+  { activeOnly = false }: { activeOnly?: boolean } = {},
 ) {
   const effectiveTermId = params?.sessionTermId || profile?.termId;
   const classRoomDepartments = await db.classRoomDepartment.findMany({
     where: {
+      ...(activeOnly ? { schoolProfileId: profile.schoolId, deletedAt: null } : {}),
       id: !params?.departmentId ? undefined : params.departmentId,
       classRoom: {
+        ...(activeOnly ? { schoolProfileId: profile.schoolId, deletedAt: null } : {}),
         schoolSessionId: params.schoolSessionId || undefined,
         name: params.className ? params.className : undefined,
         session: effectiveTermId

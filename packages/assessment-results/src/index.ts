@@ -71,6 +71,7 @@ export const entrollStudentToTermSchema = z.object({
   studentSessionFormId: z.string().min(1).max(200).optional().nullable(),
   schoolSessionId: z.string().min(1).max(200),
   sessionTermId: z.string().min(1).max(200),
+  classifyFirstAdmission: z.boolean().optional(),
 });
 
 export type EntrollStudentToTerm = z.infer<typeof entrollStudentToTermSchema>;

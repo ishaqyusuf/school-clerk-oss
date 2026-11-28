@@ -34,6 +34,44 @@ const paymentDetails = {
 	reference: z.string().trim().min(1).max(120).optional(),
 };
 
+export function studentFeeLabel(value: string) {
+	const name = value
+		.normalize("NFKC")
+		.toLowerCase()
+		.replace(/\p{M}/gu, "")
+		.replace(/[^\p{L}\p{N}]+/gu, " ")
+		.trim();
+	if (
+		[
+			"form",
+			"form fee",
+			"admission form",
+			"admission form fee",
+			"admission fee",
+			"entrance form",
+			"استمارة",
+			"استمارة القبول",
+			"استمارة التسجيل",
+			"رسوم الاستمارة",
+		].includes(name)
+	)
+		return "admission form";
+	if (
+		[
+			"fee",
+			"school fee",
+			"school fees",
+			"tuition",
+			"tuition fee",
+			"tuition fees",
+			"رسوم المدرسة",
+			"الرسوم الدراسية",
+		].includes(name)
+	)
+		return "tuition";
+	return name;
+}
+
 const studentPaymentLine = z
 	.object({
 		name,
@@ -110,6 +148,16 @@ const candidate = z.object({
 	detail: z.string().nullable().optional(),
 });
 const candidates = z.array(candidate).max(12);
+const studentCandidates = z
+	.array(
+		candidate.extend({
+			enrollment: z
+				.enum(["enrolled", "not_enrolled", "needs_review"])
+				.optional(),
+			exactName: z.boolean().optional(),
+		}),
+	)
+	.max(12);
 
 export const accountActionCard = z.discriminatedUnion("action", [
 	studentPaymentDraft.extend({
@@ -118,7 +166,8 @@ export const accountActionCard = z.discriminatedUnion("action", [
 			.array(studentPaymentLine.extend({ paidForTermId: id.optional() }))
 			.min(1)
 			.max(12),
-		matches: z.array(candidates).max(12),
+		matches: z.array(studentCandidates).max(12),
+		canEnroll: z.boolean().optional(),
 	}),
 	salaryDraft.extend({
 		action: z.literal("staff_payment"),
@@ -132,6 +181,7 @@ export const accountActionCard = z.discriminatedUnion("action", [
 	registrationDraft.extend({
 		action: z.literal("register_student"),
 		classroomId: id.optional(),
+		matches: studentCandidates.optional(),
 	}),
 	correctionDraft.extend({
 		action: z.literal("correct_student"),
@@ -140,6 +190,10 @@ export const accountActionCard = z.discriminatedUnion("action", [
 ]);
 
 type AccountPerson = { id: string; name: string; detail?: string | null };
+type AccountStudent = AccountPerson & {
+	enrollment?: "enrolled" | "not_enrolled" | "needs_review";
+	exactName?: boolean;
+};
 type PaymentHints = {
 	method?: "Bank Transfer" | "Cash" | "Cheque";
 	date?: string;
@@ -151,7 +205,8 @@ export type AssistantAccountAction =
 			students: (z.output<typeof studentPaymentLine> & {
 				paidForTermId?: string;
 			})[];
-			matches: AccountPerson[][];
+			matches: AccountStudent[][];
+			canEnroll?: boolean;
 			transferTotal?: number;
 	  })
 	| (PaymentHints & {
@@ -178,6 +233,7 @@ export type AssistantAccountAction =
 			otherName?: string;
 			classroom?: string;
 			classroomId?: string;
+			matches?: AccountStudent[];
 			fees: { name: string; amount: number }[];
 			admissionType?: "NEW_ADMISSION" | "RETURNING" | "UNCLASSIFIED";
 	  })

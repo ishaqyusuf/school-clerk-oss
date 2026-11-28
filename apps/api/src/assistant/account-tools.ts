@@ -6,13 +6,16 @@ import {
 	moneyDraftToolNames,
 	registrationDraft,
 	salaryDraft,
+	studentFeeLabel,
 	studentPaymentDraft,
 	transferDraft,
 } from "@school-clerk/ai/contracts";
-import { Prisma } from "@school-clerk/db";
+import { Prisma, loadEligibilityTerm } from "@school-clerk/db";
 import { jsonValue, requestFingerprint } from "@school-clerk/db/assistant";
 import { classroomDisplayName } from "@school-clerk/utils";
+import { normalizeStudentDuplicateNameKey } from "@school-clerk/utils/student-duplicate-name";
 import { formatStudentName } from "@school-clerk/utils/student-name";
+import { isStudentOnActiveTermRoster } from "@school-clerk/utils/student-withdrawal";
 import { tool, type ToolSet } from "ai";
 import { z } from "zod";
 import { requireFinanceReadAccess } from "../db/queries/finance";
@@ -30,58 +33,162 @@ async function studentMatches(
 	ctx: TRPCContext,
 	actor: AssistantActor,
 	name: string,
+	preferEnrolled = true,
 ) {
-	const students = await ctx.db.students.findMany({
-		where: {
+	const workspace = {
+		schoolProfileId: actor.schoolId,
+		schoolSessionId: actor.sessionId ?? "",
+		sessionTermId: actor.termId ?? "",
+		deletedAt: null,
+	};
+	const liveClassroom = {
+		schoolProfileId: actor.schoolId,
+		deletedAt: null,
+		classRoom: {
 			schoolProfileId: actor.schoolId,
+			schoolSessionId: actor.sessionId ?? "",
 			deletedAt: null,
-			AND: words(name).map((contains) => ({
-				OR: [
-					{ name: { contains, mode: "insensitive" } },
-					{ surname: { contains, mode: "insensitive" } },
-					{ otherName: { contains, mode: "insensitive" } },
-				],
-			})),
 		},
-		select: {
-			id: true,
-			name: true,
-			surname: true,
-			otherName: true,
-			termForms: {
-				where: {
-					schoolProfileId: actor.schoolId,
-					sessionTermId: actor.termId ?? "",
-					deletedAt: null,
+	};
+	const query = (enrolled: boolean) =>
+		ctx.db.students.findMany({
+			where: {
+				schoolProfileId: actor.schoolId,
+				deletedAt: null,
+				...(enrolled
+					? {
+							termForms: {
+								some: {
+									...workspace,
+									registrationReviewStatus: "APPROVED",
+									classroomDepartment: liveClassroom,
+								},
+							},
+						}
+					: {}),
+				AND: words(name).map((contains) => ({
+					OR: [
+						{ name: { contains, mode: "insensitive" } },
+						{ surname: { contains, mode: "insensitive" } },
+						{ otherName: { contains, mode: "insensitive" } },
+					],
+				})),
+			},
+			select: {
+				id: true,
+				name: true,
+				surname: true,
+				otherName: true,
+				withdrawals: {
+					where: { schoolProfileId: actor.schoolId },
+					select: {
+						id: true,
+						withdrawalTermId: true,
+						lastEnrolledDate: true,
+						readmissionTermId: true,
+						readmittedOn: true,
+					},
 				},
-				take: 1,
-				orderBy: { id: "asc" },
-				select: {
-					classroomDepartment: {
-						select: {
-							departmentName: true,
-							classRoom: { select: { name: true } },
+				termForms: {
+					where: {
+						...workspace,
+						registrationReviewStatus: { not: "REJECTED" },
+					},
+					take: 2,
+					orderBy: { id: "asc" },
+					select: {
+						registrationReviewStatus: true,
+						classroomDepartment: {
+							select: {
+								departmentName: true,
+								schoolProfileId: true,
+								deletedAt: true,
+								classRoom: {
+									select: {
+										name: true,
+										schoolProfileId: true,
+										schoolSessionId: true,
+										deletedAt: true,
+									},
+								},
+							},
 						},
 					},
 				},
 			},
-		},
-		orderBy: [{ surname: "asc" }, { name: "asc" }, { id: "asc" }],
-		take: matchLimit,
-	});
-	return students.map(({ termForms, ...student }) => {
-		const classroom = termForms[0]?.classroomDepartment;
-		return {
-			id: student.id,
-			name: formatStudentName(student, ctx.profile.studentNameFormat),
-			detail: classroom
-				? classroomDisplayName({
-						className: classroom.classRoom?.name,
-						departmentName: classroom.departmentName,
-					})
-				: null,
-		};
-	});
+			orderBy: [{ surname: "asc" }, { name: "asc" }, { id: "asc" }],
+			take: matchLimit,
+		});
+	let eligibilityTerm: ReturnType<typeof loadEligibilityTerm> | undefined;
+	const normalizedName = normalizeStudentDuplicateNameKey({ name })
+		.split(" ")
+		.sort()
+		.join(" ");
+	async function summarize(students: Awaited<ReturnType<typeof query>>) {
+		if (actor.termId && students.some((student) => student.withdrawals.length))
+			eligibilityTerm ??= loadEligibilityTerm(
+				ctx.db,
+				actor.schoolId,
+				actor.termId,
+			);
+		const term = await eligibilityTerm;
+		const now = new Date();
+		return students
+			.map(({ termForms, withdrawals, ...student }) => {
+				const form = termForms[0];
+				const department = form?.classroomDepartment;
+				const classroom = department?.classRoom;
+				const validClass =
+					department?.schoolProfileId === actor.schoolId &&
+					!department.deletedAt &&
+					classroom?.schoolProfileId === actor.schoolId &&
+					classroom.schoolSessionId === actor.sessionId &&
+					!classroom.deletedAt;
+				const onRoster =
+					!withdrawals.length ||
+					Boolean(
+						term &&
+							isStudentOnActiveTermRoster(
+								withdrawals,
+								{ ...term, closed: term.lifecycleStatus === "CLOSED" },
+								now,
+							),
+					);
+				const enrollment = !onRoster
+					? ("needs_review" as const)
+					: !form
+						? ("not_enrolled" as const)
+						: termForms.length === 1 &&
+								form.registrationReviewStatus === "APPROVED" &&
+								validClass
+							? ("enrolled" as const)
+							: ("needs_review" as const);
+				return {
+					id: student.id,
+					name: formatStudentName(student, ctx.profile.studentNameFormat),
+					detail: validClass
+						? classroomDisplayName({
+								className: classroom.name,
+								departmentName: department.departmentName,
+							})
+						: null,
+					enrollment,
+					exactName:
+						normalizeStudentDuplicateNameKey(student)
+							.split(" ")
+							.sort()
+							.join(" ") === normalizedName,
+				};
+			})
+			.sort((left, right) => Number(right.exactName) - Number(left.exactName));
+	}
+	if (preferEnrolled && actor.termId && actor.sessionId) {
+		const enrolled = (await summarize(await query(true))).filter(
+			(student) => student.enrollment === "enrolled",
+		);
+		if (enrolled.length) return enrolled;
+	}
+	return summarize(await query(false));
 }
 
 async function exactAccount(ctx: TRPCContext, schoolId: string, name?: string) {
@@ -327,16 +434,81 @@ export function buildAccountTools(
 			throw new Error("No previous term was found for this workspace.");
 		return previous.id;
 	}
-	function findStudents(name: string) {
-		const lookupKey = words(name)
+	function findStudents(name: string, preferEnrolled = true) {
+		const lookupKey = `${preferEnrolled}:${words(name)
 			.map((word) => word.toLocaleLowerCase())
-			.join(" ");
+			.join(" ")}`;
 		let lookup = studentLookups.get(lookupKey);
 		if (!lookup) {
-			lookup = studentMatches(ctx, actor, name);
+			lookup = studentMatches(ctx, actor, name, preferEnrolled);
 			studentLookups.set(lookupKey, lookup);
 		}
 		return lookup;
+	}
+	const canEnroll = actor.availableTools.includes("prepareStudentRegistration");
+	async function prepareCollection(input: z.infer<typeof studentPaymentDraft>) {
+		const currentTermId = actor.termId;
+		if (!currentTermId)
+			throw new Error("Select an academic term before drafting a payment.");
+		const requiresPrevious = input.students.some(
+			({ paidForTerm }) => paidForTerm === "previous",
+		);
+		if (requiresPrevious)
+			previousTermId ??= resolvePreviousTermId(currentTermId);
+		const [matches, previousId] = await Promise.all([
+			Promise.all(input.students.map(({ name }) => findStudents(name))),
+			requiresPrevious ? previousTermId : undefined,
+		]);
+		const { students: requested, transferTotal, ...paymentDetails } = input;
+		const first = requested[0];
+		if (
+			canEnroll &&
+			first &&
+			requested.length <= 10 &&
+			requested.every(
+				(line) =>
+					line.name === first.name &&
+					(!line.paidForTerm || line.paidForTerm === "current"),
+			) &&
+			requested.some(
+				(line) => studentFeeLabel(line.fee ?? "") === "admission form",
+			) &&
+			(transferTotal === undefined ||
+				Math.round(transferTotal * 100) ===
+					requested.reduce(
+						(sum, line) => sum + Math.round(line.amount * 100),
+						0,
+					)) &&
+			matches.every((group) => group.length === 0)
+		) {
+			await assertAccess("prepareStudentRegistration");
+			return draft(
+				{
+					action: "register_student",
+					name: first.name,
+					admissionType: "NEW_ADMISSION",
+					fees: requested.map((line) => ({
+						name: line.fee || "Tuition",
+						amount: line.amount,
+					})),
+					...paymentDetails,
+				},
+				"prepareStudentRegistration",
+			);
+		}
+		const termIds = {
+			current: currentTermId,
+			previous: previousId,
+			other: undefined,
+		};
+		const students = requested.map((student) => {
+			const paidForTerm = student.paidForTerm ?? "current";
+			return { ...student, paidForTerm, paidForTermId: termIds[paidForTerm] };
+		});
+		return draft(
+			{ action: "student_payment", ...input, students, matches, canEnroll },
+			"prepareStudentCollection",
+		);
 	}
 	const tools = {
 		readPaymentEvidence: tool({
@@ -373,39 +545,11 @@ export function buildAccountTools(
 		}),
 		prepareStudentCollection: tool({
 			description:
-				"Open an editable review for student fee payments. Pass one allocation per student, fee, and term. Set paidForTerm to previous for last term or other for an explicitly named different historical term that the user will select in the review. The fee term defaults to current. The collection term is always the current workspace. Pass transfer total, receipt date, method, and bank reference when known. If only the total and multiple names or fee terms are supplied, ask how to split it. This only prepares a draft.",
+				"Look up each student and prepare payment review, including name and amount alone or admission form fees. Use the explicit fee label, such as Admission form or Tuition. A single unmatched admission payment opens registration. Tuition needs an explicit enrollment choice for a student without a record. Pass one allocation per student, fee, and term. Set paidForTerm to previous for last term or other for an explicitly named different historical term. The fee term defaults to current. Pass transfer total, receipt date, method, and bank reference when known. If the split is unknown, ask. This only prepares a draft.",
 			inputSchema: studentPaymentDraft,
 			execute: async (input) => {
 				await assertAccess("prepareStudentCollection");
-				const currentTermId = actor.termId;
-				if (!currentTermId)
-					throw new Error("Select an academic term before drafting a payment.");
-				const requiresPrevious = input.students.some(
-					({ paidForTerm }) => paidForTerm === "previous",
-				);
-				if (requiresPrevious)
-					previousTermId ??= resolvePreviousTermId(currentTermId);
-				const [matches, previousId] = await Promise.all([
-					Promise.all(input.students.map(({ name }) => findStudents(name))),
-					requiresPrevious ? previousTermId : undefined,
-				]);
-				const termIds = {
-					current: currentTermId,
-					previous: previousId,
-					other: undefined,
-				};
-				const students = input.students.map((student) => {
-					const paidForTerm = student.paidForTerm ?? "current";
-					return {
-						...student,
-						paidForTerm,
-						paidForTermId: termIds[paidForTerm],
-					};
-				});
-				return draft(
-					{ action: "student_payment", ...input, students, matches },
-					"prepareStudentCollection",
-				);
+				return prepareCollection(input);
 			},
 		}),
 		prepareStaffSalary: tool({
@@ -458,16 +602,32 @@ export function buildAccountTools(
 		}),
 		prepareStudentRegistration: tool({
 			description:
-				"Open the existing student registration form for a new student. Pass givenName and surname only when the user made the distinction clear. Prefill the stated name, classroom if given, and the amount and label of every stated fee, e.g. admission form and school fees. The user reviews the registration and picks missing fields. Use this when the user is explicitly registering a student, or asks to enroll a new student and pay fees.",
+				"Prepare an explicit student registration or an enrollment request with class details. Checks for an existing student first. Pass givenName and surname only when the user made the distinction clear, plus any stated classroom and fees. Use prepareStudentCollection for a name and amount with no explicit registration or classroom request.",
 			inputSchema: registrationDraft,
 			execute: async (input) => {
 				await assertAccess("prepareStudentRegistration");
 				if (input.fees.length) await assertAccess("prepareStudentCollection");
+				const [classroomId, matches] = await Promise.all([
+					exactClassroom(ctx, actor, input.classroom),
+					findStudents(input.name),
+				]);
+				if (matches.length && input.fees.length)
+					return prepareCollection({
+						students: input.fees.map(({ name, amount }) => ({
+							name: input.name,
+							fee: name,
+							amount,
+						})),
+						method: input.method,
+						date: input.date,
+						reference: input.reference,
+					});
 				return draft(
 					{
 						action: "register_student",
 						...input,
-						classroomId: await exactClassroom(ctx, actor, input.classroom),
+						classroomId,
+						matches,
 					},
 					"prepareStudentRegistration",
 				);
@@ -483,7 +643,7 @@ export function buildAccountTools(
 					{
 						action: "correct_student",
 						...input,
-						matches: await findStudents(input.name),
+						matches: await findStudents(input.name, false),
 					},
 					"prepareStudentCorrection",
 				);

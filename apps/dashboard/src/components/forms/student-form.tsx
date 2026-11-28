@@ -9,6 +9,7 @@ import Sheet from "@school-clerk/ui/custom/sheet";
 import { Input } from "@school-clerk/ui/input";
 import { Label } from "@school-clerk/ui/label";
 import { canWriteFinance } from "@school-clerk/utils/constants";
+import { studentFeeLabel } from "@school-clerk/ai/contracts";
 import {
 	Select,
 	SelectContent,
@@ -181,17 +182,10 @@ export function Form({
 	const totalPending = Math.max(totalAssigned - totalPayingNow, 0);
 
 	const [feeChoices, setFeeChoices] = useState<Record<string, string>>({});
-	const normalizedFeeName = (value: string) => value.normalize("NFKC").toLowerCase().trim()
-		.replace(/[^\p{L}\p{N}]+/gu, " ");
 	const feeKey = (index: number) => `${classRoomId ?? ""}:${admissionType}:${studentGender}:${index}`;
 	function feeChoice(hint: { name: string; amount: number }, index: number) {
-		const label = normalizedFeeName(hint.name);
-		const aliases = label === "form" || label === "form fee" || label === "admission form"
-			? ["admission form", "admission fee", "form fee", "استمارة القبول"]
-			: ["school fee", "school fees", "رسوم المدرسة"].includes(label)
-				? ["school fee", "school fees", "tuition", "tuition fee", "رسوم المدرسة"]
-				: [label];
-		const matches = (applicableFeesPreview ?? []).filter((fee) => aliases.includes(normalizedFeeName(fee.title)));
+		const label = studentFeeLabel(hint.name);
+		const matches = (applicableFeesPreview ?? []).filter((fee) => studentFeeLabel(fee.title) === label);
 		return feeChoices[feeKey(index)] ?? (matches.length === 1 ? matches[0]?.feeHistoryId : "") ?? "";
 	}
 	function applyAssistantFees() {

@@ -9,7 +9,10 @@ import { useEffect, useRef } from "react";
 import { invalidateStudentFinanceQueries } from "./invalidate-student-finance";
 import { useAuth } from "./use-auth";
 
-export function useEnrollSuggestedStudent(onSelect?: () => void) {
+export function useEnrollSuggestedStudent(
+	onSelect?: () => void,
+	classifyFirstAdmission?: boolean,
+) {
 	const trpc = useTRPC();
 	const queryClient = useQueryClient();
 	const auth = useAuth();
@@ -46,6 +49,9 @@ export function useEnrollSuggestedStudent(onSelect?: () => void) {
 					trpc.students.suggestions.queryKey(),
 					trpc.classrooms.getCurrentSessionClassroom.queryKey(),
 					trpc.classrooms.getClassroomOverview.queryKey(),
+					trpc.finance.getStudentOpenCharges.queryKey({
+						studentId: variables.studentId,
+					}),
 				]) {
 					void queryClient.invalidateQueries({ queryKey });
 				}
@@ -97,6 +103,7 @@ export function useEnrollSuggestedStudent(onSelect?: () => void) {
 			classroomDepartmentId: form.classRoomId,
 			sessionTermId: termForm?.sessionTermId,
 			schoolSessionId: termForm?.schoolSessionId,
+			classifyFirstAdmission,
 		});
 		if (!parsed.success) {
 			toast({

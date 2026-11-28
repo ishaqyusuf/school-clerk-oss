@@ -101,10 +101,15 @@ export async function getStudentOpenCharges(
 				orderBy: { createdAt: "desc" },
 				select: {
 					id: true,
+					registrationReviewStatus: true,
 					classroomDepartment: {
 						select: {
 							departmentName: true,
-							classRoom: { select: { name: true } },
+							schoolProfileId: true,
+							deletedAt: true,
+							classRoom: {
+								select: { name: true, schoolProfileId: true, schoolSessionId: true, deletedAt: true },
+							},
 						},
 					},
 					sessionTerm: {
@@ -198,6 +203,8 @@ export async function getStudentOpenCharges(
 		.map(({ termStart: _termStart, createdAt: _createdAt, ...row }) => row);
 
 	const currentForm = student.termForms[0] ?? null;
+	const department = currentForm?.classroomDepartment;
+	const classroom = department?.classRoom;
 	return {
 		student: {
 			id: student.id,
@@ -205,6 +212,11 @@ export async function getStudentOpenCharges(
 			classroom: classroomLabel(currentForm?.classroomDepartment),
 			termLabel: termLabel(currentForm?.sessionTerm),
 			hasCurrentTermSheet: Boolean(currentForm),
+			hasApprovedClassroom: Boolean(
+				termId && currentForm?.registrationReviewStatus === "APPROVED" &&
+				department?.schoolProfileId === schoolProfileId && !department.deletedAt &&
+				classroom?.schoolProfileId === schoolProfileId && classroom.schoolSessionId === sessionId && !classroom.deletedAt,
+			),
 		},
 		charges: rows,
 		totalOutstanding: rows.reduce((sum, row) => sum + row.outstanding, 0),
