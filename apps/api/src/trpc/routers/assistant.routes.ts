@@ -65,8 +65,10 @@ export const assistantRouter = createTRPCRouter({
 			};
 		}),
 	salaryOptions: authenticatedProcedure
-		.input(z.object({ staffId: id }))
-		.query(({ ctx, input }) => salaryOptions(ctx, input.staffId)),
+		.input(z.object({ staffId: id, currentTermOnly: z.boolean().optional() }))
+		.query(({ ctx, input }) =>
+			salaryOptions(ctx, input.staffId, input.currentTermOnly),
+		),
 	attachments: authenticatedProcedure
 		.input(z.object({ conversationId: id }))
 		.query(async ({ ctx, input }) => {

@@ -120,6 +120,23 @@ async function exactClassroom(
 	return matches.length === 1 ? matches[0]?.id : undefined;
 }
 
+function previousSchoolTerm(
+	ctx: TRPCContext,
+	schoolId: string,
+	currentStart: Date,
+) {
+	return ctx.db.sessionTerm.findFirst({
+		where: { schoolId, deletedAt: null, startDate: { lt: currentStart } },
+		orderBy: [{ startDate: "desc" }, { id: "asc" }],
+		select: {
+			id: true,
+			title: true,
+			sessionId: true,
+			session: { select: { title: true } },
+		},
+	});
+}
+
 async function readCollections(
 	ctx: TRPCContext,
 	actor: AssistantActor,
@@ -146,20 +163,7 @@ async function readCollections(
 			: null;
 	const term =
 		input.period === "previous_term" && current?.startDate
-			? await ctx.db.sessionTerm.findFirst({
-					where: {
-						schoolId: actor.schoolId,
-						deletedAt: null,
-						startDate: { lt: current.startDate },
-					},
-					orderBy: [{ startDate: "desc" }, { id: "asc" }],
-					select: {
-						id: true,
-						title: true,
-						sessionId: true,
-						session: { select: { title: true } },
-					},
-				})
+			? await previousSchoolTerm(ctx, actor.schoolId, current.startDate)
 			: input.period === "current_term"
 				? current
 				: null;
@@ -306,6 +310,23 @@ export function buildAccountTools(
 	}
 	const receipts = new Map<string, ReturnType<typeof readPaymentEvidence>>();
 	const studentLookups = new Map<string, ReturnType<typeof studentMatches>>();
+	let previousTermId: Promise<string> | undefined;
+	async function resolvePreviousTermId(currentTermId: string) {
+		const current = await ctx.db.sessionTerm.findFirst({
+			where: {
+				id: currentTermId,
+				schoolId: actor.schoolId,
+				deletedAt: null,
+			},
+			select: { startDate: true },
+		});
+		const previous = current?.startDate
+			? await previousSchoolTerm(ctx, actor.schoolId, current.startDate)
+			: null;
+		if (!previous)
+			throw new Error("No previous term was found for this workspace.");
+		return previous.id;
+	}
 	function findStudents(name: string) {
 		const lookupKey = words(name)
 			.map((word) => word.toLocaleLowerCase())
@@ -352,22 +373,44 @@ export function buildAccountTools(
 		}),
 		prepareStudentCollection: tool({
 			description:
-				"Open an editable review for student fee payments, including an admission form, a past-term fee, or one transfer covering several students. Pass each stated student and amount, fee labels, transfer total, receipt date, method, and bank reference when known. If only the total and multiple names are supplied, ask how to split it. This only prepares a draft.",
+				"Open an editable review for student fee payments. Pass one allocation per student, fee, and term. Set paidForTerm to previous for last term or other for an explicitly named different historical term that the user will select in the review. The fee term defaults to current. The collection term is always the current workspace. Pass transfer total, receipt date, method, and bank reference when known. If only the total and multiple names or fee terms are supplied, ask how to split it. This only prepares a draft.",
 			inputSchema: studentPaymentDraft,
 			execute: async (input) => {
 				await assertAccess("prepareStudentCollection");
-				const matches = await Promise.all(
-					input.students.map((student) => findStudents(student.name)),
+				const currentTermId = actor.termId;
+				if (!currentTermId)
+					throw new Error("Select an academic term before drafting a payment.");
+				const requiresPrevious = input.students.some(
+					({ paidForTerm }) => paidForTerm === "previous",
 				);
+				if (requiresPrevious)
+					previousTermId ??= resolvePreviousTermId(currentTermId);
+				const [matches, previousId] = await Promise.all([
+					Promise.all(input.students.map(({ name }) => findStudents(name))),
+					requiresPrevious ? previousTermId : undefined,
+				]);
+				const termIds = {
+					current: currentTermId,
+					previous: previousId,
+					other: undefined,
+				};
+				const students = input.students.map((student) => {
+					const paidForTerm = student.paidForTerm ?? "current";
+					return {
+						...student,
+						paidForTerm,
+						paidForTermId: termIds[paidForTerm],
+					};
+				});
 				return draft(
-					{ action: "student_payment", ...input, matches },
+					{ action: "student_payment", ...input, students, matches },
 					"prepareStudentCollection",
 				);
 			},
 		}),
 		prepareStaffSalary: tool({
 			description:
-				"Open an editable payment review for an existing staff member when the user gives a teacher/staff name and salary amount. This only prepares a draft.",
+				"Open an editable salary payment review for one existing staff member. When asked for several payouts, call once per staff member. For an existing current-term salary set salaryMode to existing. To create and pay a new one-off salary set salaryMode to one_off. If the user did not specify, let them choose in the review. Only prepares a draft.",
 			inputSchema: salaryDraft,
 			execute: async (input) => {
 				await assertAccess("prepareStaffSalary");

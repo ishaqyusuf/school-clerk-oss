@@ -34,20 +34,18 @@ const paymentDetails = {
 	reference: z.string().trim().min(1).max(120).optional(),
 };
 
+const studentPaymentLine = z
+	.object({
+		name,
+		amount: assistantMoney,
+		fee: z.string().trim().max(120).optional(),
+		paidForTerm: z.enum(["current", "previous", "other"]).optional(),
+	})
+	.strict();
+
 export const studentPaymentDraft = z
 	.object({
-		students: z
-			.array(
-				z
-					.object({
-						name,
-						amount: assistantMoney,
-						fee: z.string().trim().max(120).optional(),
-					})
-					.strict(),
-			)
-			.min(1)
-			.max(12),
+		students: z.array(studentPaymentLine).min(1).max(12),
 		transferTotal: assistantMoney.optional(),
 		...paymentDetails,
 	})
@@ -57,6 +55,7 @@ export const salaryDraft = z
 	.object({
 		name,
 		amount: assistantMoney,
+		salaryMode: z.enum(["existing", "one_off"]).optional(),
 		...paymentDetails,
 	})
 	.strict();
@@ -115,6 +114,10 @@ const candidates = z.array(candidate).max(12);
 export const accountActionCard = z.discriminatedUnion("action", [
 	studentPaymentDraft.extend({
 		action: z.literal("student_payment"),
+		students: z
+			.array(studentPaymentLine.extend({ paidForTermId: id.optional() }))
+			.min(1)
+			.max(12),
 		matches: z.array(candidates).max(12),
 	}),
 	salaryDraft.extend({
@@ -145,7 +148,9 @@ type PaymentHints = {
 export type AssistantAccountAction =
 	| (PaymentHints & {
 			action: "student_payment";
-			students: { name: string; amount: number; fee?: string }[];
+			students: (z.output<typeof studentPaymentLine> & {
+				paidForTermId?: string;
+			})[];
 			matches: AccountPerson[][];
 			transferTotal?: number;
 	  })
@@ -153,6 +158,7 @@ export type AssistantAccountAction =
 			action: "staff_payment";
 			name: string;
 			amount: number;
+			salaryMode?: "existing" | "one_off";
 			matches: AccountPerson[];
 	  })
 	| {

@@ -27,15 +27,21 @@ export const accountActionDecision = z
 	})
 	.strict();
 
-export async function salaryOptions(ctx: TRPCContext, staffId: string) {
+export async function salaryOptions(
+	ctx: TRPCContext,
+	staffId: string,
+	currentTermOnly = false,
+) {
 	const actor = await resolveAssistantActor(ctx);
 	if (!actor.availableTools.includes("prepareStaffSalary"))
 		throw new TRPCError({ code: "FORBIDDEN" });
 	requireFinanceReadAccess(ctx);
+	if (currentTermOnly && !actor.termId) return [];
 	const charges = await ctx.db.financeCharge.findMany({
 		where: {
 			schoolProfileId: actor.schoolId,
 			staffProfileId: staffId,
+			...(currentTermOnly ? { sessionTermId: actor.termId } : {}),
 			payerType: "STAFF",
 			deletedAt: null,
 			status: { in: ["PENDING", "PARTIALLY_PAID", "DRAFT"] },
@@ -174,6 +180,15 @@ export async function completeAccountAction(
 				if (selection.action === "student_payment") {
 					if (card.action !== selection.action)
 						throw new TRPCError({ code: "BAD_REQUEST" });
+					if (
+						card.students.some((student) => student.paidForTermId) &&
+						card.students.length !== selection.lines.length
+					)
+						throw new TRPCError({
+							code: "BAD_REQUEST",
+							message:
+								"Review each allocation in the draft before recording the payment.",
+						});
 					const ids = selection.lines.map((line) => line.chargeId).sort();
 					const paidCents = selection.lines.reduce(
 						(total, line) => total + cents(line.amount),
@@ -227,17 +242,29 @@ export async function completeAccountAction(
 							deletedAt: null,
 							student: { schoolProfileId: actor.schoolId, deletedAt: null },
 						},
-						select: { id: true, studentId: true },
+						select: {
+							id: true,
+							studentId: true,
+							sessionTermId: true,
+							studentTermForm: { select: { sessionTermId: true } },
+						},
 					});
-					const byId = new Map(
-						charges.map((charge) => [charge.id, charge.studentId]),
-					);
+					const byId = new Map(charges.map((charge) => [charge.id, charge]));
 					const paymentIds: string[] = [];
-					for (const line of selection.lines) {
-						if (byId.get(line.chargeId) !== line.studentId)
+					for (const [index, line] of selection.lines.entries()) {
+						const charge = byId.get(line.chargeId);
+						if (!charge || charge.studentId !== line.studentId)
 							throw new TRPCError({
 								code: "BAD_REQUEST",
 								message: "A fee does not belong to the selected student.",
+							});
+						const paidForTermId = card.students[index]?.paidForTermId;
+						const chargeTermId =
+							charge.sessionTermId ?? charge.studentTermForm?.sessionTermId;
+						if (paidForTermId && paidForTermId !== chargeTermId)
+							throw new TRPCError({
+								code: "BAD_REQUEST",
+								message: "Choose a fee for the term shown in the draft.",
 							});
 						const payment = await recordFinancePaymentInTransaction(ctx, tx, {
 							...paymentDetails,
@@ -255,6 +282,14 @@ export async function completeAccountAction(
 				} else {
 					if (card.action !== selection.action)
 						throw new TRPCError({ code: "BAD_REQUEST" });
+					if (
+						(card.salaryMode === "existing" && !selection.chargeId) ||
+						(card.salaryMode === "one_off" && selection.chargeId)
+					)
+						throw new TRPCError({
+							code: "BAD_REQUEST",
+							message: "Choose the salary option shown in the draft.",
+						});
 					const staff = await tx.staffProfile.findFirst({
 						where: {
 							id: selection.staffId,
@@ -278,6 +313,9 @@ export async function completeAccountAction(
 								schoolProfileId: actor.schoolId,
 								payerType: "STAFF",
 								staffProfileId: staff.id,
+								...(card.salaryMode === "existing"
+									? { sessionTermId: fresh.termId }
+									: {}),
 								deletedAt: null,
 							},
 							select: { id: true },

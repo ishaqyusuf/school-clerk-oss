@@ -1,12 +1,50 @@
 import { canonicalJson } from "./canonical-json";
 import { describe, expect, test } from "bun:test";
 import { assistantRequestSchema, mergeAssistantRecords } from "./assistant";
+import {
+	parseAccountActionCard,
+	salaryDraft,
+	studentPaymentDraft,
+} from "./account-actions";
 import { validateAssistantFile } from "./attachments";
 import {
 	buildSchoolAiConfirmationToken,
 	readSchoolAiConfirmationToken,
 } from "../workflows/confirmation-token";
 describe("assistant boundary contracts", () => {
+	test("accepts a separate fee term for each allocation without accepting model-supplied term IDs", () => {
+		const first = { name: "آدم الاختبار", amount: 3000 };
+		const second = { ...first, paidForTerm: "previous" as const };
+		const parsed = studentPaymentDraft.parse({ students: [first, second] });
+		expect(parsed.students[1]).toEqual(second);
+		expect(
+			studentPaymentDraft.safeParse({
+				students: [{ ...second, paidForTermId: "untrusted-id" }],
+			}).success,
+		).toBe(false);
+		expect(
+			parseAccountActionCard({
+				action: "student_payment",
+				students: [first, { ...second, paidForTermId: "previous-term" }],
+				matches: [[], []],
+			}),
+		).toMatchObject({
+			students: [first, { ...second, paidForTermId: "previous-term" }],
+		});
+	});
+	test("retains the choice between an existing salary and a one-off salary", () => {
+		for (const salaryMode of ["existing", "one_off"] as const) {
+			const input = { name: "الأستاذة هدى", amount: 12000, salaryMode };
+			expect(salaryDraft.parse(input)).toEqual(input);
+			expect(
+				parseAccountActionCard({
+					action: "staff_payment",
+					...input,
+					matches: [],
+				}),
+			).toMatchObject(input);
+		}
+	});
 	test("approval payload identity survives JSONB key reordering", () => {
 		expect(canonicalJson({ b: 2, a: { z: 3, y: 4 } })).toBe(
 			canonicalJson({ a: { y: 4, z: 3 }, b: 2 }),

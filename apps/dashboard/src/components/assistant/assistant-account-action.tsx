@@ -173,7 +173,15 @@ function StudentPaymentLine({
 			{ enabled: Boolean(line.studentId), staleTime: 15_000 },
 		),
 	);
-	const feeChoices = charges.data?.charges ?? [];
+	const feeChoices = (charges.data?.charges ?? []).filter(
+		(charge) =>
+			!student.paidForTermId || charge.termId === student.paidForTermId,
+	);
+	const feeLabel = student.fee ? `Fee · ${student.fee}` : "Fee to pay";
+	const feeTermLabel =
+		student.paidForTerm === "previous" ? "Previous term" : "Current term";
+	const canRegisterStudent =
+		matches.length === 0 && (student.paidForTerm ?? "current") === "current";
 	return (
 		<div className="grid gap-2 rounded-md border p-3">
 			<PersonPicker
@@ -182,7 +190,7 @@ function StudentPaymentLine({
 				value={line.studentId}
 				onChange={(studentId) => setLine({ ...line, studentId, chargeId: "" })}
 			/>
-			{!matches.length && (
+			{canRegisterStudent && (
 				<Button
 					type="button"
 					size="sm"
@@ -213,7 +221,11 @@ function StudentPaymentLine({
 				</Button>
 			)}
 			{line.studentId && (
-				<Field label={student.fee ? `Fee · ${student.fee}` : "Fee to pay"}>
+				<Field
+					label={
+						student.paidForTermId ? `${feeLabel} · ${feeTermLabel}` : feeLabel
+					}
+				>
 					<select
 						className={selector}
 						value={line.chargeId}
@@ -227,7 +239,7 @@ function StudentPaymentLine({
 								? "Loading fees…"
 								: feeChoices.length
 									? "Choose a fee"
-									: "No open fee found"}
+									: "No open fee for this selection"}
 						</option>
 						{feeChoices.map((charge) => (
 							<option key={charge.id} value={charge.id}>
@@ -281,6 +293,11 @@ function StudentPaymentForm({
 				});
 			}}
 		>
+			{card.students.some((student) => student.paidForTermId) && (
+				<p className="text-sm text-muted-foreground">
+					Collected in the current term
+				</p>
+			)}
 			{card.students.map((student, index) => (
 				// The draft rows have stable position for the lifetime of the loaded draft.
 				<StudentPaymentLine
@@ -359,6 +376,8 @@ function SalaryForm({
 	save,
 }: { card: Action<"staff_payment">; pending: boolean; save: Save }) {
 	const trpc = useTRPC();
+	const existingSalary = card.salaryMode === "existing";
+	const oneOffSalary = card.salaryMode === "one_off";
 	const [staffId, setStaffId] = useState(() => initialId(card.matches));
 	const [chargeId, setChargeId] = useState("");
 	const [streamId, setStreamId] = useState("");
@@ -370,14 +389,15 @@ function SalaryForm({
 	});
 	const charges = useQuery(
 		trpc.assistant.salaryOptions.queryOptions(
-			{ staffId },
-			{ enabled: Boolean(staffId) },
+			{ staffId, currentTermOnly: existingSalary || undefined },
+			{ enabled: Boolean(staffId) && !oneOffSalary },
 		),
 	);
+	const recordOneOff = oneOffSalary || chargeId === "new";
 	const accounts = useQuery(
 		trpc.assistant.accountOptions.queryOptions(
 			{ action: "staff_payment" },
-			{ enabled: chargeId === "new" },
+			{ enabled: Boolean(staffId) && recordOneOff },
 		),
 	);
 	return (
@@ -388,8 +408,8 @@ function SalaryForm({
 				save({
 					action: "staff_payment",
 					staffId,
-					chargeId: chargeId === "new" ? undefined : chargeId,
-					streamId: chargeId === "new" ? streamId : undefined,
+					chargeId: recordOneOff ? undefined : chargeId,
+					streamId: recordOneOff ? streamId : undefined,
 					amount,
 					method: details.method,
 					date: details.date || undefined,
@@ -406,8 +426,12 @@ function SalaryForm({
 					setChargeId("");
 				}}
 			/>
-			{staffId && (
-				<Field label="Salary to pay">
+			{staffId && !oneOffSalary && (
+				<Field
+					label={
+						existingSalary ? "Current-term salary to pay" : "Salary to pay"
+					}
+				>
 					<select
 						className={selector}
 						value={chargeId}
@@ -423,11 +447,13 @@ function SalaryForm({
 								{formatter.format(charge.outstanding)}
 							</option>
 						))}
-						<option value="new">Record a one-off salary</option>
+						{!existingSalary && (
+							<option value="new">Record a one-off salary</option>
+						)}
 					</select>
 				</Field>
 			)}
-			{chargeId === "new" && (
+			{staffId && recordOneOff && (
 				<AccountsField
 					label="Expense account"
 					accounts={accounts.data ?? []}
@@ -440,11 +466,11 @@ function SalaryForm({
 			<Button
 				type="submit"
 				className="justify-self-start"
-				disabled={
-					pending || !staffId || !chargeId || (chargeId === "new" && !streamId)
-				}
+				disabled={pending || !staffId || (recordOneOff ? !streamId : !chargeId)}
 			>
-				Record salary
+				{recordOneOff
+					? "Record one-off salary and payment"
+					: "Record salary payment"}
 			</Button>
 		</form>
 	);

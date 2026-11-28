@@ -388,6 +388,14 @@ test.skipIf(!enabled)(
 					startDate: new Date("2026-11-01"),
 				},
 			});
+			const previousTerm = await prisma.sessionTerm.create({
+				data: {
+					schoolId,
+					sessionId: schoolSession.id,
+					title: "Term 2",
+					startDate: new Date("2026-07-01"),
+				},
+			});
 			const financeCtx = {
 				...ctx,
 				profile: {
@@ -445,7 +453,7 @@ test.skipIf(!enabled)(
 				),
 			);
 			const charges = await Promise.all(
-				students.map((student) =>
+				students.map((student, index) =>
 					prisma.financeCharge.create({
 						data: {
 							schoolProfileId: schoolId,
@@ -455,7 +463,7 @@ test.skipIf(!enabled)(
 							title: "School Fees",
 							amount: 6000,
 							status: "PENDING",
-							sessionTermId: term.id,
+							sessionTermId: index === 0 ? term.id : previousTerm.id,
 							schoolSessionId: schoolSession.id,
 						},
 					}),
@@ -464,18 +472,27 @@ test.skipIf(!enabled)(
 			const studentDraft = (await runTool("prepareStudentCollection", {
 				students: [
 					{ name: "أحمد مفتاح", amount: 3000 },
-					{ name: "أنس مفتاح", amount: 3000 },
+					{ name: "أنس مفتاح", amount: 3000, paidForTerm: "previous" },
 				],
 				transferTotal: 6000,
 				method: "Bank Transfer",
 				reference: "QA-ACCT-123456",
 				date: "2026-11-16",
 			})) as {
-				data: { draftId: string; card: { matches: { id: string }[][] } };
+				data: {
+					draftId: string;
+					card: {
+						matches: { id: string }[][];
+						students: { paidForTermId: string }[];
+					};
+				};
 			};
 			expect(studentDraft.data.card.matches.map((row) => row[0]?.id)).toEqual(
 				students.map((student) => student.id),
 			);
+			expect(
+				studentDraft.data.card.students.map((row) => row.paidForTermId),
+			).toEqual([term.id, previousTerm.id]);
 			expect(
 				await prisma.financePayment.count({
 					where: { schoolProfileId: schoolId },
@@ -509,6 +526,24 @@ test.skipIf(!enabled)(
 				selection,
 			});
 			expect(first).toMatchObject({ amount: 6000, receipt: { version: 1 } });
+			const studentPayments = await prisma.financePayment.findMany({
+				where: { schoolProfileId: schoolId },
+				select: {
+					collectedSessionTermId: true,
+					allocations: {
+						select: { charge: { select: { sessionTermId: true } } },
+					},
+				},
+			});
+			expect(studentPayments.map((row) => row.collectedSessionTermId)).toEqual([
+				term.id,
+				term.id,
+			]);
+			expect(
+				studentPayments.flatMap((row) =>
+					row.allocations.map((allocation) => allocation.charge.sessionTermId),
+				),
+			).toContain(previousTerm.id);
 			expect(
 				await completeAccountAction(financeCtx, {
 					draftId: studentDraft.data.draftId,
@@ -523,7 +558,7 @@ test.skipIf(!enabled)(
 			const duplicate = (await runTool("prepareStudentCollection", {
 				students: [
 					{ name: "أحمد مفتاح", amount: 3000 },
-					{ name: "أنس مفتاح", amount: 3000 },
+					{ name: "أنس مفتاح", amount: 3000, paidForTerm: "previous" },
 				],
 				transferTotal: 6000,
 				method: "Bank Transfer",
@@ -542,6 +577,7 @@ test.skipIf(!enabled)(
 			const salaryDraft = (await runTool("prepareStaffSalary", {
 				name: "Example Teacher",
 				amount: 2000,
+				salaryMode: "one_off",
 			})) as { data: { draftId: string } };
 			expect(
 				await completeAccountAction(financeCtx, {
