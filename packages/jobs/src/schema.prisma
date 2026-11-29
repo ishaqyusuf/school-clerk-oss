@@ -117,11 +117,45 @@ model Activity {
   source          ActivitySource
   type            ActivityType
   meta            Json?
+  /// Primary entity this activity is about ("student", "classroom", "payment",
+  /// "attendance", "term"...), for per-entity history. See ADR-0093.
+  subjectType     String?
+  subjectId       String?
+  /// Set once notification fan-out has claimed this activity (post-commit).
+  notifiedAt      DateTime?      @db.Timestamp(0)
   createdAt       DateTime?      @default(now()) @db.Timestamp(0)
   updatedAt       DateTime?      @updatedAt
   deletedAt       DateTime?      @db.Timestamp(0)
   schoolProfile   SchoolProfile? @relation(fields: [schoolProfileId], references: [id])
   schoolProfileId String?
+
+  @@index([schoolProfileId, createdAt])
+  @@index([schoolProfileId, userId, createdAt])
+  @@index([schoolProfileId, type, createdAt])
+  @@index([schoolProfileId, subjectType, subjectId])
+  @@index([schoolProfileId, notifiedAt])
+}
+
+/// Opt-in notification rule for one activity type. No row (or enabled=false)
+/// means the activity is recorded and visible on /activity but never notifies.
+model ActivityNotificationRule {
+  id              String        @id @default(uuid())
+  schoolProfileId String
+  type            ActivityType
+  enabled         Boolean       @default(false)
+  inApp           Boolean       @default(true)
+  email           Boolean       @default(false)
+  /// Lower-case role names (admin, accountant, hr, teacher, registrar...).
+  roles           String[]      @default([])
+  /// Specific User ids notified in addition to the roles.
+  userIds         String[]      @default([])
+  updatedByUserId String?
+  createdAt       DateTime      @default(now()) @db.Timestamp(0)
+  updatedAt       DateTime      @updatedAt
+
+  schoolProfile SchoolProfile @relation(fields: [schoolProfileId], references: [id], onDelete: Cascade)
+
+  @@unique([schoolProfileId, type])
 }
 
 enum ActivitySource {
@@ -149,6 +183,16 @@ enum ActivityType {
 
   student_term_created
   student_term_cancelled
+
+  student_withdrawn
+  student_readmitted
+
+  student_created
+  student_enrolled
+  student_class_changed
+  student_deleted
+  student_payment_reversed
+  students_promoted
 
   assistant_run
   assistant_action_requested
@@ -1062,6 +1106,7 @@ model AssessmentPublicLink {
   revokedAt                    DateTime?                  @db.Timestamp(0)
   expiresAt                    DateTime?                  @db.Timestamp(0)
   lastUsedAt                   DateTime?                  @db.Timestamp(0)
+  accessCodeFailedAttempts     Int                        @default(0)
   createdAt                    DateTime?                  @default(now()) @db.Timestamp(0)
   updatedAt                    DateTime?                  @updatedAt
   deletedAt                    DateTime?                  @db.Timestamp(0)
@@ -1223,6 +1268,7 @@ model Students {
     notificationContact NotificationContact?
     financeCharges     FinanceCharge[]
     financePayments    FinancePayment[]
+    withdrawals        StudentWithdrawal[]
 
     @@unique([name, surname, otherName, schoolProfileId, deletedAt])
 }
@@ -1306,6 +1352,37 @@ model StudentTermForm {
 
     @@index([schoolProfileId, sessionTermId, admissionType])
     @@index([schoolProfileId, registrationReviewStatus, sessionTermId])
+}
+
+/// One withdrawal period. The student stays enrolled through `lastEnrolledDate`;
+/// the period stays open until a readmission closes it. Withdrawal never
+/// deletes the profile, enrollments, results, attendance, charges or payments
+/// and is independent of deletion, admission type and registration approval.
+model StudentWithdrawal {
+    id                 String        @id @default(uuid())
+    schoolProfile      SchoolProfile @relation(fields: [schoolProfileId], references: [id])
+    schoolProfileId    String
+    student            Students      @relation(fields: [studentId], references: [id])
+    studentId          String
+    withdrawalTerm     SessionTerm   @relation("StudentWithdrawalTerm", fields: [withdrawalTermId], references: [id])
+    withdrawalTermId   String
+    lastEnrolledDate   DateTime      @db.Timestamp(0)
+    reason             String
+    note               String?
+    withdrawnByUserId  String
+    /// Snapshot of future-term enrollments archived or flagged for review.
+    reconciliation     Json?
+    readmissionTerm    SessionTerm?  @relation("StudentReadmissionTerm", fields: [readmissionTermId], references: [id])
+    readmissionTermId  String?
+    readmittedOn       DateTime?     @db.Timestamp(0)
+    readmissionNote    String?
+    readmittedByUserId String?
+    readmittedAt       DateTime?     @db.Timestamp(0)
+    createdAt          DateTime      @default(now()) @db.Timestamp(0)
+    updatedAt          DateTime      @updatedAt
+
+    @@index([schoolProfileId, studentId])
+    @@index([schoolProfileId, readmittedAt])
 }
 
 // ---- classroom.prisma ----
@@ -1853,6 +1930,7 @@ model SchoolProfile {
   classRoomDepartments    ClassRoomDepartment[]
   classRoomAttendanceList ClassRoomAttendance[]
   students                Students[]
+  studentWithdrawals      StudentWithdrawal[]
   sessionForms            StudentSessionForm[]
   termForms               StudentTermForm[]
   studentAttendanceList   StudentAttendance[]
@@ -1869,6 +1947,7 @@ model SchoolProfile {
   websiteConfigs                 WebsiteTemplateConfig[]
   websitePublishedConfig         WebsitePublishedConfig?
   activities                     Activity[]
+  activityNotificationRules      ActivityNotificationRule[]
   reportPrintLogs                ReportPrintLog[]
   assessmentPublicLinks          AssessmentPublicLink[]
   assessmentRecordHistories     StudentAssessmentRecordHistory[]
@@ -1978,6 +2057,7 @@ model SessionTerm {
   endDate               DateTime?              @db.Timestamp(0)
   lifecycleStatus       AcademicTermLifecycleStatus?
   note                  String?
+  resumptionDate        DateTime?              @db.Timestamp(0)
   setupCompletedAt      DateTime?              @db.Timestamp(0)
   activatedAt           DateTime?              @db.Timestamp(0)
   activatedByUserId     String?
@@ -2001,6 +2081,8 @@ model SessionTerm {
   activeForSchools               SchoolProfile[]      @relation("SchoolActiveSessionTerm")
   sourceSetupRuns                AcademicTermSetupRun[] @relation("AcademicTermSetupSource")
   targetSetupRuns                AcademicTermSetupRun[] @relation("AcademicTermSetupTarget")
+  studentWithdrawals             StudentWithdrawal[]    @relation("StudentWithdrawalTerm")
+  studentReadmissions            StudentWithdrawal[]    @relation("StudentReadmissionTerm")
 }
 
 model AcademicTermSetupRun {
@@ -2794,6 +2876,7 @@ model SchoolDocumentTemplatePreference {
     templateId      String
     templateVersion Int           @default(1)
     source          String        @default("code")
+    config          Json?
     createdAt       DateTime?     @default(now()) @db.Timestamp(0)
     updatedAt       DateTime?     @updatedAt
     deletedAt       DateTime?     @db.Timestamp(0)
@@ -2932,6 +3015,7 @@ model StaffProfile {
     phone           String?
     phone2          String?
     address         String?
+    signatureUrl    String?
     inviteStatus    String?   @default("NOT_SENT")
     inviteSentAt    DateTime? @db.Timestamp(0)
     inviteResentAt  DateTime? @db.Timestamp(0)
