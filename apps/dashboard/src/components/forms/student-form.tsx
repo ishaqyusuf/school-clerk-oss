@@ -213,11 +213,14 @@ export function Form({
 				<section className="grid gap-2 rounded-md border p-3 text-sm">
 					<h3 className="font-medium">Payments from the assistant</h3>
 					{!classRoomId && <p>Choose a classroom to match the draft payments to school fees.</p>}
+					{classRoomId && !studentGender && (
+						<p className="text-muted-foreground">Choose the student's gender to see the fees that apply.</p>
+					)}
 					{assistantFees?.map((hint, index) => (
-						<label key={`${hint.name}:${index}`} className="grid gap-1">
+						<div key={`${hint.name}:${index}`} className="grid gap-1">
 							<span>{hint.name} · {currencyFormatter.format(hint.amount)}</span>
-							{classRoomId && (
-								<select className="h-9 rounded-md border bg-background px-2" value={feeChoice(hint, index)}
+							{classRoomId && studentGender && (
+								<select aria-label={`${hint.name} · ${currencyFormatter.format(hint.amount)}`} className="h-9 rounded-md border bg-background px-2" value={feeChoice(hint, index)}
 									onChange={(event) => setFeeChoices((current) => ({ ...current, [feeKey(index)]: event.target.value }))}>
 									<option value="">Choose a fee</option>
 									{applicableFeesPreview?.map((fee) => (
@@ -227,7 +230,7 @@ export function Form({
 									))}
 								</select>
 							)}
-						</label>
+						</div>
 					))}
 					<Button type="button" variant="outline" className="justify-self-start" disabled={!canApplyFees} onClick={applyAssistantFees}>
 						Apply payments to registration
@@ -239,6 +242,11 @@ export function Form({
 					<h3 className="font-medium">Student Details</h3>
 					<QuickFill name="student" args={{ mainClassrooms }} />
 				</div>
+			)}
+			{assistantFees && (
+				<p className="text-sm text-muted-foreground">
+					Check that the first name and surname are in their own fields.
+				</p>
 			)}
 			<div className="grid grid-cols-2 gap-4">
 				<FormInput name="name" label="First Name" control={control} />
@@ -350,7 +358,8 @@ export function Form({
 						<p className="px-1 py-3 text-sm text-muted-foreground">
 							Select a classroom to see its preset fees.
 						</p>
-					) : isLoadingFeePreview ? <p role="status" className="px-1 py-3 text-sm text-muted-foreground">Loading fee preview…</p>
+					) : !studentGender ? null
+						: isLoadingFeePreview ? <output className="block px-1 py-3 text-sm text-muted-foreground">Loading fee preview…</output>
 						: isFeePreviewError || !applicableFeesPreview ? <div role="alert" className="space-y-2 px-1 py-3 text-sm">
 							<p className="break-words text-muted-foreground">Fee preview is unavailable. Confirm the selected term and workspace, then retry. This is not a zero-fee estimate.</p>
 							<Button type="button" variant="outline" className="min-h-11 w-full sm:w-auto" onClick={retryFeePreview}>Retry fee preview</Button>

@@ -1077,7 +1077,11 @@ export function AssistantAccountActionForm({
 		mutation.mutate({ draftId, selection: parsed.data });
 	}
 	if (card.action === "register_student") {
-		return <StudentRegistrationReview card={card} busy={busy} />;
+		return (
+			<fieldset disabled={busy} className="min-w-0">
+				<StudentRegistrationReview card={card} busy={busy} />
+			</fieldset>
+		);
 	}
 	if (card.action === "correct_student") {
 		return (

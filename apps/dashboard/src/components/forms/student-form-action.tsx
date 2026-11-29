@@ -104,12 +104,13 @@ export function StudentFormAction({
 	const classroomDepartmentId = watch("classRoomId") || null;
 	const needsFeePreview = registrationPolicy.billingEnabled && Boolean(classroomDepartmentId || feePayments.length || watch("selectedOptionalFeeItemIds")?.length);
 	const studentGender = watch("gender");
+	const missingName = requireClassroom && (!watch("name")?.trim() || !watch("surname")?.trim());
 	const feePreview = useStudentFeePreview({
 		sessionTermId: auth.profile?.termId || "", classroomDepartmentId,
 		admissionType: watch("admissionType"), studentGender,
 	}, needsFeePreview && !data && Boolean(studentGender));
 	const blockedByPreview = needsFeePreview && !feePreview.data;
-	const assistantDraftIncomplete = (requireClassroom && (!classroomDepartmentId || !studentGender)) ||
+	const assistantDraftIncomplete = missingName || (requireClassroom && (!classroomDepartmentId || !studentGender)) ||
 		(expectedPaymentCount !== undefined && feePayments.filter((fee) => fee.amount > 0).length < expectedPaymentCount);
 	const blockedByPolicy = !registrationPolicy.ready;
 	const totalPayingNow = feePayments.reduce(
@@ -243,11 +244,13 @@ export function StudentFormAction({
 						? "Check registration settings"
 						: requireClassroom && !studentGender
 							? "Choose gender"
-							: blockedByPreview
-								? "Review fee preview"
-								: totalPayingNow > 0
-									? `Create student & record ${currencyFormatter.format(totalPayingNow)}`
-									: "Create student"}
+							: missingName
+								? "Enter first name and surname"
+								: blockedByPreview
+									? "Review fee preview"
+									: totalPayingNow > 0
+										? `Create student & record ${currencyFormatter.format(totalPayingNow)}`
+										: "Create student"}
 				</SubmitButton>
 			</form>
 		</div>
