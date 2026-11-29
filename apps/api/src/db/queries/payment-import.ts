@@ -19,7 +19,11 @@ import {
 import { processFinancePaymentImportJobTaskId } from "@school-clerk/utils/task-contracts";
 import { tasks } from "@trigger.dev/sdk";
 import { TRPCError } from "@trpc/server";
-import { requireFinanceWriteAccess } from "./finance";
+import {
+	assertTermLedgerWritable,
+	requireFinanceWriteAccess,
+	reverseFinancePaymentInTransaction,
+} from "./finance";
 
 const PAYMENT_TYPE_TITLES = {
 	SCHOOL_FEE: "School Fee",
@@ -70,6 +74,10 @@ type PersistedPaymentImportRow = PaymentImportSourceRow & {
 	counterpartyId: string | null;
 	streamId: string | null;
 	studentTermFormId?: string | null;
+	feeTermId?: string;
+	feeSessionId?: string;
+	reviewLedger?: boolean;
+	createdCharge?: boolean;
 };
 
 type PaymentImportDb = TRPCContext["db"];
@@ -174,7 +182,10 @@ function rankCandidates(
 		.filter((candidate) => candidate.score >= 55)
 		.sort(
 			(left, right) =>
-				right.score - left.score || left.name.localeCompare(right.name),
+				right.score - left.score ||
+				Number(Boolean(right.studentTermFormId)) -
+					Number(Boolean(left.studentTermFormId)) ||
+				left.name.localeCompare(right.name),
 		)
 		.slice(0, 5);
 }
@@ -183,6 +194,7 @@ function fingerprintRow(
 	mode: string,
 	termId: string,
 	row: PaymentImportSourceRow,
+	feeTermId?: string,
 ) {
 	return createHash("sha256")
 		.update(
@@ -194,6 +206,10 @@ function fingerprintRow(
 				row.paymentType,
 				row.amount.toFixed(2),
 				row.sourceNote?.trim() ?? "",
+				...(feeTermId && feeTermId !== termId ? [feeTermId] : []),
+				...(row.paymentStatus === "UNPAID"
+					? ["UNPAID", row.recordedDate ?? ""]
+					: []),
 			].join("|"),
 		)
 		.digest("hex");
@@ -211,10 +227,13 @@ function assertModePaymentType(
 	mode: VerifyPaymentImportInput["mode"],
 	row: PaymentImportSourceRow,
 ) {
-	if (mode === "STUDENT" && row.paymentType === "WAGE") {
+	if (
+		mode === "STUDENT" &&
+		(row.paymentType === "WAGE" || row.paymentStatus === "UNPAID")
+	) {
 		throw new TRPCError({
 			code: "BAD_REQUEST",
-			message: `Row ${row.lineNumber}: WAGE is only valid for staff imports.`,
+			message: `Row ${row.lineNumber}: only paid student transactions are supported.`,
 		});
 	}
 	if (mode === "STAFF" && row.paymentType !== "WAGE") {
@@ -243,6 +262,7 @@ async function resolveImportTerm(ctx: TRPCContext, termId: string) {
 		select: {
 			id: true,
 			title: true,
+			lifecycleStatus: true,
 			sessionId: true,
 			session: { select: { id: true, title: true } },
 		},
@@ -256,6 +276,43 @@ async function resolveImportTerm(ctx: TRPCContext, termId: string) {
 	}
 
 	return { schoolProfileId, term, session: term.session };
+}
+
+export async function getImportCenterTerms(ctx: TRPCContext) {
+	requireFinanceWriteAccess(ctx);
+	if (!ctx.profile.schoolId) throw new TRPCError({ code: "FORBIDDEN" });
+	const terms = await ctx.db.sessionTerm.findMany({
+		where: {
+			schoolId: ctx.profile.schoolId,
+			deletedAt: null,
+			session: { deletedAt: null },
+		},
+		select: {
+			id: true,
+			title: true,
+			startDate: true,
+			lifecycleStatus: true,
+			session: { select: { title: true } },
+		},
+		orderBy: [
+			{ startDate: { sort: "desc", nulls: "last" } },
+			{ createdAt: "desc" },
+		],
+		take: 150,
+	});
+	return {
+		currentTermId: ctx.profile.termId ?? null,
+		terms: terms.map((term) => ({
+			id: term.id,
+			title: term.title,
+			session: term.session?.title ?? "",
+			draft: term.lifecycleStatus === "DRAFT",
+		})),
+	};
+}
+
+function paymentKey(person: string, date: string, amount: number) {
+	return JSON.stringify([person, date, amount.toFixed(2)]);
 }
 
 function suggestStream(
@@ -318,6 +375,25 @@ export async function verifyPaymentImport(
 		ctx,
 		input.termId,
 	);
+	const crossTerm = Boolean(
+		input.feeTermId && input.feeTermId !== input.termId,
+	);
+	if (crossTerm && input.mode !== "STUDENT")
+		throw new TRPCError({
+			code: "BAD_REQUEST",
+			message: "Only student fees can use a separate fee term.",
+		});
+	const feeScope =
+		crossTerm && input.feeTermId
+			? await resolveImportTerm(ctx, input.feeTermId)
+			: { term, session };
+	const reviewLedger = Boolean(
+		input.reviewLedger ||
+			crossTerm ||
+			input.rows.some(
+				(row) => row.bankReference || row.paymentStatus === "UNPAID",
+			),
+	);
 	for (const row of input.rows) assertModePaymentType(input.mode, row);
 
 	const [streams, rawItems] = await Promise.all([
@@ -333,8 +409,8 @@ export async function verifyPaymentImport(
 				deletedAt: null,
 				OR: [
 					{ schoolSessionId: null, sessionTermId: null },
-					{ schoolSessionId: session.id, sessionTermId: null },
-					{ sessionTermId: term.id },
+					{ schoolSessionId: feeScope.session.id, sessionTermId: null },
+					{ sessionTermId: feeScope.term.id },
 				],
 			},
 			select: {
@@ -382,8 +458,8 @@ export async function verifyPaymentImport(
 							termForms: {
 								where: {
 									schoolProfileId,
-									schoolSessionId: session.id,
-									sessionTermId: term.id,
+									schoolSessionId: feeScope.session.id,
+									sessionTermId: feeScope.term.id,
 									deletedAt: null,
 								},
 								take: 1,
@@ -445,10 +521,141 @@ export async function verifyPaymentImport(
 	);
 	const streamById = new Map(streams.map((stream) => [stream.id, stream]));
 	const itemById = new Map(items.map((item) => [item.id, item]));
+	const ranked = input.rows.map((row) => {
+		const candidates = rankCandidates(row.counterpartyName, counterparties);
+		const exactCandidates = candidates.filter(
+			(candidate) => candidate.score === 100,
+		);
+		const selectedCounterparty =
+			(row.counterpartyId
+				? counterpartyById.get(row.counterpartyId)
+				: exactCandidates.length === 1
+					? exactCandidates[0]
+					: null) ?? null;
+		return { row, candidates, exactCandidates, selectedCounterparty };
+	});
+	const personIds = [
+		...new Set(
+			ranked.flatMap(({ selectedCounterparty }) =>
+				selectedCounterparty ? [selectedCounterparty.id] : [],
+			),
+		),
+	];
+	const paidRows = input.rows.filter(
+		(row) => !row.skip && row.paymentStatus !== "UNPAID" && row.paymentDate,
+	);
+	const bankReferences = [
+		...new Set(
+			paidRows.flatMap((row) => (row.bankReference ? [row.bankReference] : [])),
+		),
+	];
+	const dates = paidRows
+		.flatMap((row) => (row.paymentDate ? [row.paymentDate] : []))
+		.sort();
+	const [ledgerMatches, historicalCharges, closedLedger] = await Promise.all([
+		reviewLedger && dates.length
+			? ctx.db.financePayment.findMany({
+					where: {
+						schoolProfileId,
+						deletedAt: null,
+						status: "PAID",
+						OR: [
+							{ reference: { in: bankReferences } },
+							{
+								...(input.mode === "STUDENT"
+									? { studentId: { in: personIds } }
+									: { staffProfileId: { in: personIds } }),
+								amount: { in: [...new Set(paidRows.map((row) => row.amount))] },
+								paymentDate: {
+									gte: new Date(`${dates[0]}T00:00:00Z`),
+									lte: new Date(`${dates.at(-1)}T23:59:59.999Z`),
+								},
+							},
+						],
+					},
+					select: {
+						reference: true,
+						studentId: true,
+						staffProfileId: true,
+						paymentDate: true,
+						amount: true,
+						streamId: true,
+					},
+				})
+			: [],
+		crossTerm
+			? ctx.db.financeCharge.findMany({
+					where: {
+						schoolProfileId,
+						schoolSessionId: feeScope.session.id,
+						sessionTermId: feeScope.term.id,
+						studentId: { in: personIds },
+						status: { in: ["PENDING", "PARTIALLY_PAID"] },
+						deletedAt: null,
+					},
+					select: {
+						studentTermFormId: true,
+						streamId: true,
+						itemId: true,
+						amount: true,
+						amountPaid: true,
+					},
+				})
+			: [],
+		reviewLedger
+			? ctx.db.financeTermLedgerClose.findFirst({
+					where: {
+						schoolProfileId,
+						sessionTermId: term.id,
+						status: "CLOSED",
+						deletedAt: null,
+					},
+					select: { id: true },
+				})
+			: null,
+	]);
+	const paidKeys = new Set(
+		ledgerMatches.flatMap((match) => {
+			const person = match.studentId ?? match.staffProfileId;
+			return person
+				? [
+						`${paymentKey(person, match.paymentDate.toISOString().slice(0, 10), Number(match.amount))}:${match.streamId}`,
+					]
+				: [];
+		}),
+	);
+	const existingReferences = new Set(
+		ledgerMatches.map((match) => match.reference),
+	);
+	const referenceCounts = new Map<string, number>();
+	for (const row of paidRows)
+		if (row.bankReference)
+			referenceCounts.set(
+				row.bankReference,
+				(referenceCounts.get(row.bankReference) ?? 0) + 1,
+			);
+	const sameFileKey = (
+		row: PaymentImportSourceRow,
+		person: Pick<PaymentImportCandidate, "id"> | null,
+	) =>
+		JSON.stringify([
+			person?.id ?? normalizeArabic(row.counterpartyName),
+			row.paymentDate ?? row.recordedDate ?? "",
+			row.paymentType,
+			row.amount.toFixed(2),
+			row.paymentStatus ?? "PAID",
+		]);
+	const sameFileCounts = new Map<string, number>();
+	if (reviewLedger)
+		for (const { row, selectedCounterparty } of ranked) {
+			if (row.skip) continue;
+			const key = sameFileKey(row, selectedCounterparty);
+			sameFileCounts.set(key, (sameFileCounts.get(key) ?? 0) + 1);
+		}
 	const fingerprintByLine = new Map(
 		input.rows.map((row) => [
 			row.lineNumber,
-			fingerprintRow(input.mode, input.termId, row),
+			fingerprintRow(input.mode, input.termId, row, input.feeTermId),
 		]),
 	);
 	const fingerprintCounts = new Map<string, number>();
@@ -481,118 +688,150 @@ export async function verifyPaymentImport(
 		importedFingerprints.map((row) => row.fingerprint),
 	);
 
-	const rows = input.rows.map((row) => {
-		const candidates = rankCandidates(row.counterpartyName, counterparties);
-		const exactCandidates = candidates.filter(
-			(candidate) => candidate.score === 100,
-		);
-		const selectedCounterparty =
-			(row.counterpartyId
-				? counterpartyById.get(row.counterpartyId)
-				: exactCandidates.length === 1
-					? exactCandidates[0]
-					: null) ?? null;
-		const suggestedStream = suggestStream(streams, row.paymentType);
-		const selectedStream =
-			(row.streamId ? streamById.get(row.streamId) : suggestedStream) ?? null;
-		const applicableItems = items.filter(
-			(item) =>
-				input.mode === "STAFF" ||
-				(item.collectable &&
-					applicableStudentAudiences(
-						selectedCounterparty?.admissionType,
-					).includes(item.studentAudience) &&
-					applicableStudentGenderAudiences(
-						selectedCounterparty?.studentGender,
-					).includes(item.studentGenderAudience) &&
-					(item.applicableClassroomDepartmentIds.length === 0 ||
-						Boolean(
-							selectedCounterparty?.classroomDepartmentId &&
-								item.applicableClassroomDepartmentIds.includes(
-									selectedCounterparty.classroomDepartmentId,
-								),
-						))),
-		);
-		const suggestedItem = suggestItem(
-			applicableItems,
-			row.paymentType,
-			selectedStream?.id ?? null,
-		);
-		const selectedItem =
-			(row.itemId ? itemById.get(row.itemId) : suggestedItem) ?? null;
-		const expectedAccountType = row.paymentType === "WAGE" ? "DEBIT" : "CREDIT";
-		const blockers: string[] = [];
-		const fingerprint =
-			fingerprintByLine.get(row.lineNumber) ??
-			fingerprintRow(input.mode, input.termId, row);
-		const duplicate =
-			(fingerprintCounts.get(fingerprint) ?? 0) > 1 ||
-			existingFingerprintSet.has(fingerprint);
+	const rows = ranked.map(
+		({ row, candidates, exactCandidates, selectedCounterparty }) => {
+			const suggestedStream = suggestStream(streams, row.paymentType);
+			const selectedStream =
+				(row.streamId ? streamById.get(row.streamId) : suggestedStream) ?? null;
+			const applicableItems = items.filter(
+				(item) =>
+					input.mode === "STAFF" ||
+					(item.collectable &&
+						applicableStudentAudiences(
+							selectedCounterparty?.admissionType,
+						).includes(item.studentAudience) &&
+						applicableStudentGenderAudiences(
+							selectedCounterparty?.studentGender,
+						).includes(item.studentGenderAudience) &&
+						(item.applicableClassroomDepartmentIds.length === 0 ||
+							Boolean(
+								selectedCounterparty?.classroomDepartmentId &&
+									item.applicableClassroomDepartmentIds.includes(
+										selectedCounterparty.classroomDepartmentId,
+									),
+							))),
+			);
+			const suggestedItem = suggestItem(
+				applicableItems,
+				row.paymentType,
+				selectedStream?.id ?? null,
+			);
+			const selectedItem =
+				(row.itemId ? itemById.get(row.itemId) : suggestedItem) ?? null;
+			const expectedAccountType =
+				row.paymentType === "WAGE" ? "DEBIT" : "CREDIT";
+			const blockers: string[] = [];
+			const fingerprint =
+				fingerprintByLine.get(row.lineNumber) ??
+				fingerprintRow(input.mode, input.termId, row);
+			const duplicate =
+				(fingerprintCounts.get(fingerprint) ?? 0) > 1 ||
+				existingFingerprintSet.has(fingerprint) ||
+				(sameFileCounts.get(sameFileKey(row, selectedCounterparty)) ?? 0) > 1 ||
+				Boolean(
+					row.bankReference &&
+						((referenceCounts.get(row.bankReference) ?? 0) > 1 ||
+							existingReferences.has(row.bankReference)),
+				) ||
+				Boolean(
+					row.paymentStatus !== "UNPAID" &&
+						row.paymentDate &&
+						selectedCounterparty &&
+						selectedStream &&
+						paidKeys.has(
+							`${paymentKey(selectedCounterparty.id, row.paymentDate, row.amount)}:${selectedStream.id}`,
+						),
+				);
 
-		if (!row.skip && !row.paymentDate)
-			blockers.push("Payment date is required.");
-		if (!row.skip && !selectedCounterparty) {
-			blockers.push(
-				exactCandidates.length > 1
-					? "Multiple exact name matches require review."
-					: "Select a matching person.",
-			);
-		}
-		if (
-			!row.skip &&
-			input.mode === "STUDENT" &&
-			selectedCounterparty &&
-			!selectedCounterparty.studentTermFormId
-		) {
-			blockers.push("Student has no term sheet in the selected term.");
-		}
-		if (!row.skip && !selectedStream)
-			blockers.push("Select a finance account.");
-		if (
-			!row.skip &&
-			selectedStream &&
-			selectedStream.accountType !== expectedAccountType
-		) {
-			blockers.push(
-				`${PAYMENT_TYPE_TITLES[row.paymentType]} requires a ${expectedAccountType.toLowerCase()} account.`,
-			);
-		}
-		if (
-			!row.skip &&
-			row.itemId &&
-			(!selectedItem ||
-				selectedItem.streamId !== selectedStream?.id ||
-				!applicableItems.some((item) => item.id === selectedItem.id))
-		) {
-			blockers.push(
-				"Selected finance item is unavailable for this account and term.",
-			);
-		}
-		if (!row.skip && duplicate && !row.allowDuplicate) {
-			blockers.push(
-				existingFingerprintSet.has(fingerprint)
-					? "A matching payment was already imported. Confirm to import it again."
-					: "This file contains an identical payment row. Confirm to import it again.",
-			);
-		}
+			if (!row.skip && row.paymentStatus !== "UNPAID" && !row.paymentDate)
+				blockers.push("Payment date is required.");
+			if (!row.skip && closedLedger)
+				blockers.push("The collection term ledger is closed.");
+			if (!row.skip && reviewLedger && term.lifecycleStatus === "DRAFT")
+				blockers.push("The collection term is a draft.");
+			if (
+				!row.skip &&
+				crossTerm &&
+				selectedCounterparty?.studentTermFormId &&
+				selectedStream
+			) {
+				const charges = historicalCharges.filter(
+					(charge) =>
+						charge.studentTermFormId ===
+							selectedCounterparty.studentTermFormId &&
+						charge.streamId === selectedStream.id &&
+						(!selectedItem || charge.itemId === selectedItem.id),
+				);
+				if (
+					charges.length !== 1 ||
+					Number(charges[0]?.amount) - Number(charges[0]?.amountPaid) <
+						row.amount
+				)
+					blockers.push(
+						"Resolve the outstanding charge in the fee term before importing.",
+					);
+			}
+			if (!row.skip && !selectedCounterparty) {
+				blockers.push(
+					exactCandidates.length > 1
+						? "Multiple exact name matches require review."
+						: "Select a matching person.",
+				);
+			}
+			if (
+				!row.skip &&
+				input.mode === "STUDENT" &&
+				selectedCounterparty &&
+				!selectedCounterparty.studentTermFormId
+			) {
+				blockers.push("Student has no term sheet in the selected term.");
+			}
+			if (!row.skip && !selectedStream)
+				blockers.push("Select a finance account.");
+			if (
+				!row.skip &&
+				selectedStream &&
+				selectedStream.accountType !== expectedAccountType
+			) {
+				blockers.push(
+					`${PAYMENT_TYPE_TITLES[row.paymentType]} requires a ${expectedAccountType.toLowerCase()} account.`,
+				);
+			}
+			if (
+				!row.skip &&
+				row.itemId &&
+				(!selectedItem ||
+					selectedItem.streamId !== selectedStream?.id ||
+					!applicableItems.some((item) => item.id === selectedItem.id))
+			) {
+				blockers.push(
+					"Selected finance item is unavailable for this account and term.",
+				);
+			}
+			if (!row.skip && duplicate && !row.allowDuplicate) {
+				blockers.push(
+					"A matching payment or bank reference already exists. Confirm only if this is a separate payment.",
+				);
+			}
 
-		return {
-			...row,
-			counterpartyId: selectedCounterparty?.id ?? null,
-			studentTermFormId: selectedCounterparty?.studentTermFormId ?? null,
-			streamId: selectedStream?.id ?? null,
-			itemId: selectedItem?.id ?? null,
-			candidates,
-			blockers,
-			duplicate,
-			status: row.skip
-				? ("SKIPPED" as const)
-				: blockers.length
-					? ("NEEDS_REVIEW" as const)
-					: ("READY" as const),
-			fingerprint,
-		};
-	});
+			return {
+				...row,
+				counterpartyId: selectedCounterparty?.id ?? null,
+				studentTermFormId: selectedCounterparty?.studentTermFormId ?? null,
+				streamId: selectedStream?.id ?? null,
+				itemId: selectedItem?.id ?? null,
+				candidates,
+				blockers,
+				duplicate,
+				status: row.skip
+					? ("SKIPPED" as const)
+					: blockers.length
+						? ("NEEDS_REVIEW" as const)
+						: ("READY" as const),
+				fingerprint,
+			};
+		},
+	);
 
 	return {
 		context: {
@@ -647,6 +886,7 @@ type PaymentImportJobRead = {
 		paymentId: string | null;
 		allocationId: string | null;
 		ledgerEntryId: string | null;
+		undoExpiresAt: number | null;
 		counterpartyId: string | null;
 		streamId: string | null;
 		itemId: string | null;
@@ -686,6 +926,12 @@ function serializePaymentImportJob(
 			paymentId: row.paymentId ?? null,
 			allocationId: row.allocationId ?? null,
 			ledgerEntryId: row.ledgerEntryId ?? null,
+			undoExpiresAt:
+				row.status === "IMPORTED" &&
+				(row.payload as PersistedPaymentImportRow).reviewLedger &&
+				row.completedAt
+					? row.completedAt.getTime() + undoWindowMs
+					: null,
 			counterpartyId: row.counterpartyId ?? null,
 			streamId: row.streamId ?? null,
 			itemId: row.itemId ?? null,
@@ -694,8 +940,13 @@ function serializePaymentImportJob(
 	};
 }
 
+const undoWindowMs = 10 * 60 * 1_000;
+
 async function summarizePaymentImportJob(
-	db: PaymentImportDb,
+	db: Pick<
+		PaymentImportDb,
+		"financePaymentImportJobRow" | "financePaymentImportJob"
+	>,
 	job: PaymentImportJobRecord,
 ) {
 	const rows = await db.financePaymentImportJobRow.findMany({
@@ -733,6 +984,137 @@ async function summarizePaymentImportJob(
 	return { job: updatedJob, rows };
 }
 
+function usesLocalImportWorker() {
+	if (
+		process.env.NODE_ENV !== "development" ||
+		process.env.SCHOOL_CLERK_DB_MODE !== "local"
+	)
+		return false;
+	try {
+		const database = new URL(process.env.DATABASE_URL ?? "");
+		return (
+			["postgresql:", "postgres:"].includes(database.protocol) &&
+			["127.0.0.1", "localhost", "[::1]"].includes(database.hostname)
+		);
+	} catch {
+		return false;
+	}
+}
+
+async function dispatchPaymentImportJob(db: PaymentImportDb, jobId: string) {
+	try {
+		if (usesLocalImportWorker()) {
+			await processFinancePaymentImportJob(db, jobId);
+			return;
+		}
+		const run = await tasks.trigger(processFinancePaymentImportJobTaskId, {
+			jobId,
+		});
+		if (run?.id)
+			await db.financePaymentImportJob.update({
+				where: { id: jobId },
+				data: { triggerRunId: run.id },
+			});
+	} catch (error) {
+		const message =
+			error instanceof Error ? error.message : "Import worker queue failed.";
+		await db.financePaymentImportJob.update({
+			where: { id: jobId },
+			data: { status: "FAILED", errorMessage: message },
+		});
+		throw error;
+	}
+}
+
+export async function undoPaymentImportRow(
+	ctx: TRPCContext,
+	input: { jobId: string; rowId: string },
+) {
+	requireFinanceWriteAccess(ctx);
+	const schoolProfileId = ctx.profile.schoolId;
+	const userId = ctx.currentUser?.id;
+	if (!schoolProfileId || !userId)
+		throw new TRPCError({ code: "UNAUTHORIZED" });
+	return ctx.db.$transaction(
+		async (tx) => {
+			await tx.$queryRaw`SELECT "id" FROM "FinancePaymentImportJob" WHERE "id"=${input.jobId} AND "schoolProfileId"=${schoolProfileId} AND "createdByUserId"=${userId} FOR UPDATE`;
+			const job = await tx.financePaymentImportJob.findFirst({
+				where: {
+					id: input.jobId,
+					schoolProfileId,
+					createdByUserId: userId,
+					deletedAt: null,
+					status: { in: ["COMPLETED", "COMPLETED_WITH_FAILURES"] },
+				},
+			});
+			if (!job)
+				throw new TRPCError({
+					code: "NOT_FOUND",
+					message: "A completed import job is required.",
+				});
+			await tx.$queryRaw`SELECT "id" FROM "FinancePaymentImportJobRow" WHERE "id"=${input.rowId} AND "jobId"=${job.id} FOR UPDATE`;
+			const row = await tx.financePaymentImportJobRow.findFirst({
+				where: {
+					id: input.rowId,
+					jobId: job.id,
+					status: "IMPORTED",
+					deletedAt: null,
+				},
+			});
+			const payload = row?.payload as PersistedPaymentImportRow | undefined;
+			if (
+				!row?.completedAt ||
+				!payload?.reviewLedger ||
+				Date.now() - row.completedAt.getTime() > undoWindowMs
+			)
+				throw new TRPCError({
+					code: "CONFLICT",
+					message: "The undo window for this row has closed.",
+				});
+			await assertTermLedgerWritable(tx, {
+				schoolProfileId,
+				termId: job.sessionTermId,
+			});
+			if (row.paymentId) {
+				await tx.$queryRaw`SELECT "id" FROM "FinancePayment" WHERE "id"=${row.paymentId} AND "schoolProfileId"=${schoolProfileId} FOR UPDATE`;
+				await reverseFinancePaymentInTransaction(ctx, tx, {
+					paymentId: row.paymentId,
+					note: "Import row undone",
+				});
+			}
+			if (row.chargeId && (!row.paymentId || payload.createdCharge)) {
+				const charge = await tx.financeCharge.updateMany({
+					where: {
+						id: row.chargeId,
+						schoolProfileId,
+						status: "PENDING",
+						deletedAt: null,
+						amountPaid: 0,
+					},
+					data: {
+						status: "CANCELLED",
+						cancelledAt: new Date(),
+						cancelledById: userId,
+						cancellationReason: "Import row undone",
+					},
+				});
+				if (!row.paymentId && !charge.count)
+					throw new TRPCError({
+						code: "CONFLICT",
+						message: "This salary payable has changed since import.",
+					});
+			}
+			await tx.financePaymentImportJobRow.update({
+				where: { id: row.id },
+				data: { status: "SKIPPED", reason: "Import undone" },
+			});
+			await summarizePaymentImportJob(tx, job);
+			return { success: true };
+		},
+		{ isolationLevel: "Serializable" },
+	);
+}
+
 export async function startPaymentImportJob(
 	ctx: TRPCContext,
 	input: StartPaymentImportJobInput,
@@ -759,6 +1141,8 @@ export async function startPaymentImportJob(
 	const verification = await verifyPaymentImport(ctx, {
 		mode: input.mode,
 		termId: input.termId,
+		feeTermId: input.feeTermId,
+		reviewLedger: input.reviewLedger,
 		rows: input.rows,
 	});
 	const blockedRows = verification.rows.filter(
@@ -774,6 +1158,10 @@ export async function startPaymentImportJob(
 	const verifiedByLine = new Map(
 		verification.rows.map((row) => [row.lineNumber, row]),
 	);
+	const feeScope =
+		input.feeTermId && input.feeTermId !== term.id
+			? await resolveImportTerm(ctx, input.feeTermId)
+			: null;
 	const persistedRows: PersistedPaymentImportRow[] = input.rows.map((row) => {
 		const verified = verifiedByLine.get(row.lineNumber);
 		if (row.skip) {
@@ -800,6 +1188,14 @@ export async function startPaymentImportJob(
 			streamId: verified.streamId,
 			itemId: verified.itemId,
 			studentTermFormId: verified.studentTermFormId,
+			feeTermId: feeScope?.term.id,
+			feeSessionId: feeScope?.session.id,
+			reviewLedger: Boolean(
+				input.reviewLedger ||
+					feeScope ||
+					row.bankReference ||
+					row.paymentStatus === "UNPAID",
+			),
 		};
 	});
 	const executableRows = persistedRows.filter((row) => !row.skip);
@@ -832,7 +1228,7 @@ export async function startPaymentImportJob(
 			lineNumber: row.lineNumber,
 			status: row.skip ? "SKIPPED" : "PENDING",
 			payload: row,
-			fingerprint: fingerprintRow(input.mode, term.id, row),
+			fingerprint: fingerprintRow(input.mode, term.id, row, row.feeTermId),
 			counterpartyId: row.counterpartyId,
 			studentTermFormId: row.studentTermFormId ?? null,
 			streamId: row.streamId,
@@ -862,27 +1258,7 @@ export async function startPaymentImportJob(
 		},
 	});
 
-	if (options.enqueue !== false) {
-		try {
-			const run = await tasks.trigger(processFinancePaymentImportJobTaskId, {
-				jobId: job.id,
-			});
-			if (run?.id) {
-				await ctx.db.financePaymentImportJob.update({
-					where: { id: job.id },
-					data: { triggerRunId: run.id },
-				});
-			}
-		} catch (error) {
-			const message =
-				error instanceof Error ? error.message : "Import worker queue failed.";
-			await ctx.db.financePaymentImportJob.update({
-				where: { id: job.id },
-				data: { status: "FAILED", errorMessage: message },
-			});
-			throw error;
-		}
-	}
+	if (options.enqueue !== false) await dispatchPaymentImportJob(ctx.db, job.id);
 
 	return getPaymentImportJob(ctx, { jobId: job.id });
 }
@@ -940,10 +1316,17 @@ async function executePaymentImportRow(
 ) {
 	const payload = jobRow.payload as PersistedPaymentImportRow;
 	const reference = importReference(jobRow.id);
-	if (!payload.paymentDate) throw new Error("Payment date is required.");
+	const payable = job.mode === "STAFF" && payload.paymentStatus === "UNPAID";
+	const crossTerm = Boolean(
+		payload.feeTermId && payload.feeTermId !== job.sessionTermId,
+	);
+	const feeTermId = payload.feeTermId ?? job.sessionTermId;
+	const feeSessionId = payload.feeSessionId ?? job.schoolSessionId;
 	if (!payload.counterpartyId) throw new Error("Matched person is required.");
 	if (!payload.streamId) throw new Error("Finance account is required.");
-	const occurredAt = paymentDate(payload.paymentDate);
+	const occurredAt = payload.paymentDate
+		? paymentDate(payload.paymentDate)
+		: null;
 	const counterpartyId = payload.counterpartyId;
 	const streamId = payload.streamId;
 
@@ -951,6 +1334,76 @@ async function executePaymentImportRow(
 		await tx.$queryRaw(
 			Prisma.sql`SELECT "id" FROM "FinancePaymentImportJobRow" WHERE "id" = ${jobRow.id} FOR UPDATE`,
 		);
+		if (payload.reviewLedger) {
+			const completed = await tx.financePaymentImportJobRow.findUnique({
+				where: { id: jobRow.id },
+			});
+			if (
+				completed?.status === "IMPORTED" ||
+				completed?.paymentId ||
+				(payable && completed?.chargeId)
+			)
+				return {
+					chargeId: completed.chargeId,
+					paymentId: completed.paymentId,
+					allocationId: completed.allocationId,
+					ledgerEntryId: completed.ledgerEntryId,
+				};
+			const locks = [
+				`payment-import:${job.schoolProfileId}:${paymentKey(counterpartyId, payload.paymentDate ?? payload.recordedDate ?? "", payload.amount)}:${payable ? "payable" : "paid"}`,
+				...(payload.bankReference
+					? [
+							`payment-import:${job.schoolProfileId}:bank:${payload.bankReference}`,
+						]
+					: []),
+			].sort();
+			for (const lock of locks)
+				await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lock}, 0))`;
+			if (!payload.allowDuplicate) {
+				if (payable) {
+					const existing = await tx.financePaymentImportJobRow.findFirst({
+						where: {
+							fingerprint: jobRow.fingerprint,
+							status: "IMPORTED",
+							deletedAt: null,
+							job: { schoolProfileId: job.schoolProfileId, deletedAt: null },
+						},
+						select: { id: true },
+					});
+					if (existing)
+						throw new Error("This salary payable was already imported.");
+				} else if (payload.paymentDate) {
+					const existing = await tx.financePayment.findFirst({
+						where: {
+							schoolProfileId: job.schoolProfileId,
+							deletedAt: null,
+							status: "PAID",
+							OR: [
+								...(payload.bankReference
+									? [{ reference: payload.bankReference }]
+									: []),
+								{
+									...(job.mode === "STUDENT"
+										? { studentId: counterpartyId }
+										: { staffProfileId: counterpartyId }),
+									streamId,
+									amount: payload.amount,
+									paymentDate: {
+										gte: new Date(`${payload.paymentDate}T00:00:00Z`),
+										lte: new Date(`${payload.paymentDate}T23:59:59.999Z`),
+									},
+								},
+							],
+						},
+						select: { id: true },
+					});
+					if (existing)
+						throw new Error(
+							"A matching payment or bank reference already exists.",
+						);
+				}
+			}
+		}
 		const existingPayment = await tx.financePayment.findFirst({
 			where: {
 				schoolProfileId: job.schoolProfileId,
@@ -1014,8 +1467,8 @@ async function executePaymentImportRow(
 					id: payload.studentTermFormId,
 					studentId: counterpartyId,
 					schoolProfileId: job.schoolProfileId,
-					schoolSessionId: job.schoolSessionId,
-					sessionTermId: job.sessionTermId,
+					schoolSessionId: feeSessionId,
+					sessionTermId: feeTermId,
 					deletedAt: null,
 				},
 				include: { student: { select: { gender: true } } },
@@ -1047,6 +1500,10 @@ async function executePaymentImportRow(
 		const title = PAYMENT_TYPE_TITLES[payload.paymentType];
 		const note = [
 			payload.sourceNote?.trim() || null,
+			payload.recordedDate
+				? `Source recorded on ${payload.recordedDate}.`
+				: null,
+			payload.bankReference ? `Bank reference ${payload.bankReference}.` : null,
 			`Imported from payment row ${jobRow.lineNumber}.`,
 		]
 			.filter(Boolean)
@@ -1062,10 +1519,10 @@ async function executePaymentImportRow(
 						OR: [
 							{ schoolSessionId: null, sessionTermId: null },
 							{
-								schoolSessionId: job.schoolSessionId,
+								schoolSessionId: feeSessionId,
 								sessionTermId: null,
 							},
-							{ sessionTermId: job.sessionTermId },
+							{ sessionTermId: feeTermId },
 						],
 						...(job.mode === "STUDENT"
 							? {
@@ -1120,19 +1577,51 @@ async function executePaymentImportRow(
 				"Finance item was not found for the selected account, term, and person.",
 			);
 		}
+		if (payable) {
+			const charge = await tx.financeCharge.create({
+				data: {
+					schoolProfileId: job.schoolProfileId,
+					streamId: stream.id,
+					itemId: selectedItem?.id ?? null,
+					payerType: "STAFF",
+					staffProfileId,
+					schoolSessionId: job.schoolSessionId,
+					sessionTermId: job.sessionTermId,
+					title: selectedItem?.name ?? title,
+					description: note,
+					amount,
+					amountPaid: 0,
+					status: "PENDING",
+					assignmentSource: "MANUAL",
+					createdById: job.createdByUserId,
+				},
+			});
+			const result = {
+				chargeId: charge.id,
+				paymentId: null,
+				allocationId: null,
+				ledgerEntryId: null,
+			};
+			await tx.financePaymentImportJobRow.update({
+				where: { id: jobRow.id },
+				data: { ...result, status: "IMPORTED", completedAt: new Date() },
+			});
+			return result;
+		}
 
+		if (!occurredAt) throw new Error("Payment date is required.");
 		let chargeId: string;
 		const outstandingCharge =
-			job.mode === "STUDENT" && selectedItem
+			job.mode === "STUDENT" && (selectedItem || crossTerm)
 				? await tx.financeCharge.findFirst({
 						where: {
 							schoolProfileId: job.schoolProfileId,
 							streamId: stream.id,
-							itemId: selectedItem.id,
+							itemId: selectedItem?.id,
 							studentId,
 							studentTermFormId,
-							schoolSessionId: job.schoolSessionId,
-							sessionTermId: job.sessionTermId,
+							schoolSessionId: feeSessionId,
+							sessionTermId: feeTermId,
 							status: { in: ["PENDING", "PARTIALLY_PAID"] },
 							deletedAt: null,
 						},
@@ -1157,19 +1646,39 @@ async function executePaymentImportRow(
 				);
 			}
 			const paid = nextAmountPaid.greaterThanOrEqualTo(chargeAmount);
-			await tx.financeCharge.update({
-				where: { id: outstandingCharge.id },
-				data: {
-					amountPaid: nextAmountPaid,
-					status: paid ? "PAID" : "PARTIALLY_PAID",
-					collectionStatus:
-						paid && outstandingCharge.collectionStatus === "NOT_COLLECTED"
-							? "COLLECTED"
-							: outstandingCharge.collectionStatus,
-				},
-			});
+			const updates = {
+				amountPaid: nextAmountPaid,
+				status: paid ? ("PAID" as const) : ("PARTIALLY_PAID" as const),
+				collectionStatus:
+					paid && outstandingCharge.collectionStatus === "NOT_COLLECTED"
+						? ("COLLECTED" as const)
+						: outstandingCharge.collectionStatus,
+			};
+			if (payload.reviewLedger) {
+				const updated = await tx.financeCharge.updateMany({
+					where: {
+						id: outstandingCharge.id,
+						amountPaid: outstandingCharge.amountPaid,
+						status: { in: ["PENDING", "PARTIALLY_PAID"] },
+						deletedAt: null,
+					},
+					data: updates,
+				});
+				if (!updated.count)
+					throw new Error(
+						"The outstanding charge changed. Review the payment again.",
+					);
+			} else
+				await tx.financeCharge.update({
+					where: { id: outstandingCharge.id },
+					data: updates,
+				});
 			chargeId = outstandingCharge.id;
 		} else {
+			if (crossTerm)
+				throw new Error(
+					"The outstanding charge in the fee term is unavailable.",
+				);
 			const configuredAmount =
 				job.mode === "STUDENT" && selectedItem
 					? toNumber(selectedItem.amount)
@@ -1219,7 +1728,7 @@ async function executePaymentImportRow(
 				amount,
 				paymentDate: occurredAt,
 				method: job.method,
-				reference,
+				reference: payload.bankReference || reference,
 				note,
 				receivedById: job.createdByUserId,
 			},
@@ -1245,12 +1754,23 @@ async function executePaymentImportRow(
 			},
 		});
 
-		return {
+		const result = {
 			chargeId,
 			paymentId: payment.id,
 			allocationId: allocation.id,
 			ledgerEntryId: ledgerEntry.id,
 		};
+		if (payload.reviewLedger)
+			await tx.financePaymentImportJobRow.update({
+				where: { id: jobRow.id },
+				data: {
+					...result,
+					payload: { ...payload, createdCharge: !outstandingCharge },
+					status: "IMPORTED",
+					completedAt: new Date(),
+				},
+			});
+		return result;
 	});
 }
 
@@ -1275,11 +1795,20 @@ export async function processFinancePaymentImportJob(
 	}
 
 	try {
-		await requireVerifiedSchoolModules(db, job.schoolProfileId, ["BILLING_FINANCE", "STUDENT_MANAGEMENT"]);
+		await requireVerifiedSchoolModules(db, job.schoolProfileId, [
+			"BILLING_FINANCE",
+			"STUDENT_MANAGEMENT",
+		]);
 	} catch (error) {
 		await db.financePaymentImportJob.update({
 			where: { id: job.id },
-			data: { status: "FAILED", errorMessage: error instanceof Error ? error.message : "Module access is unavailable." },
+			data: {
+				status: "FAILED",
+				errorMessage:
+					error instanceof Error
+						? error.message
+						: "Module access is unavailable.",
+			},
 		});
 		throw error;
 	}
@@ -1298,11 +1827,26 @@ export async function processFinancePaymentImportJob(
 
 	for (const row of pendingRows) {
 		try {
-			await requireVerifiedSchoolModules(db, job.schoolProfileId, ["BILLING_FINANCE", "STUDENT_MANAGEMENT"]);
-			await db.financePaymentImportJobRow.update({
-				where: { id: row.id },
-				data: { status: "RUNNING", reason: null },
-			});
+			await requireVerifiedSchoolModules(db, job.schoolProfileId, [
+				"BILLING_FINANCE",
+				"STUDENT_MANAGEMENT",
+			]);
+			if ((row.payload as PersistedPaymentImportRow).reviewLedger) {
+				const claim = await db.financePaymentImportJobRow.updateMany({
+					where: {
+						id: row.id,
+						status: { in: ["PENDING", "RUNNING"] },
+						deletedAt: null,
+					},
+					data: { status: "RUNNING", reason: null },
+				});
+				if (!claim.count) continue;
+			} else {
+				await db.financePaymentImportJobRow.update({
+					where: { id: row.id },
+					data: { status: "RUNNING", reason: null },
+				});
+			}
 			const result = await executePaymentImportRow(db, job, row);
 			await db.financePaymentImportJobRow.update({
 				where: { id: row.id },
@@ -1452,27 +1996,7 @@ export async function retryPaymentImportJob(
 		}),
 	]);
 
-	if (options.enqueue !== false) {
-		try {
-			const run = await tasks.trigger(processFinancePaymentImportJobTaskId, {
-				jobId: job.id,
-			});
-			if (run?.id) {
-				await ctx.db.financePaymentImportJob.update({
-					where: { id: job.id },
-					data: { triggerRunId: run.id },
-				});
-			}
-		} catch (error) {
-			const message =
-				error instanceof Error ? error.message : "Import worker queue failed.";
-			await ctx.db.financePaymentImportJob.update({
-				where: { id: job.id },
-				data: { status: "FAILED", errorMessage: message },
-			});
-			throw error;
-		}
-	}
+	if (options.enqueue !== false) await dispatchPaymentImportJob(ctx.db, job.id);
 
 	return getPaymentImportJob(ctx, { jobId: job.id });
 }

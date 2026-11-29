@@ -32,6 +32,7 @@ export async function createStudent(ctx: TRPCContext, input: CreateStudentInput)
           schoolProfileId: prepared.schoolId, sessionTermId,
           classroomDepartmentId: prepared.enrollment?.classroomDepartmentId,
           name: data.name, surname: data.surname, otherName: data.otherName,
+          distinctDateOfBirth: data.confirmedNamesake ? data.dob : undefined,
         });
       }
       const student = await createPreparedStudentRegistration(tx, prepared, data, {

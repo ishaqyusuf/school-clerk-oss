@@ -26,6 +26,7 @@ export const createStudentObjectSchema = z.object({
 	otherName: z.string().trim().max(200).optional().nullable(),
 	gender: z.enum(["Male", "Female"]),
 	dob: z.date().nullable().optional(),
+	confirmedNamesake: z.boolean().optional(),
 	classRoomId: recordId.nullable(),
 	admissionType: z.enum(STUDENT_TERM_ADMISSION_TYPES),
 	selectedOptionalFeeItemIds: z.array(recordId).max(100).optional().default([]),
@@ -70,6 +71,13 @@ export const createStudentObjectSchema = z.object({
 
 export const createStudentSchema = createStudentObjectSchema.superRefine(
 	(data, ctx) => {
+		if (data.confirmedNamesake && !data.dob) {
+			ctx.addIssue({
+				code: z.ZodIssueCode.custom,
+				path: ["dob"],
+				message: "Provide a verified date of birth for the distinct student.",
+			});
+		}
 		if (new Set(data.termForms?.map((term) => term.sessionTermId)).size !== (data.termForms?.length ?? 0)) {
 			ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["termForms"], message: "Select each academic term only once." });
 		}

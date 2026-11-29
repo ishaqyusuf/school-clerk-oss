@@ -40,6 +40,7 @@ async function findExactDuplicateStudentInClassTerm(
     surname?: string | null;
     otherName?: string | null;
     excludeStudentIds?: string[];
+    distinctDateOfBirth?: Date | null;
   },
 ) {
   if (
@@ -74,6 +75,7 @@ async function findExactDuplicateStudentInClassTerm(
           name: true,
           surname: true,
           otherName: true,
+          dob: true,
         },
       },
     },
@@ -83,7 +85,9 @@ async function findExactDuplicateStudentInClassTerm(
     termForms.find(
       (termForm) =>
         termForm.student &&
-        normalizeStudentDuplicateNameKey(termForm.student) === targetKey,
+        normalizeStudentDuplicateNameKey(termForm.student) === targetKey &&
+        (!input.distinctDateOfBirth || !termForm.student.dob ||
+          termForm.student.dob.toISOString().slice(0, 10) === input.distinctDateOfBirth.toISOString().slice(0, 10)),
     )?.student ?? null
   );
 }

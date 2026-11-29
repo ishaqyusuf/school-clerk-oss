@@ -1,17 +1,60 @@
 "use client";
-import { useRef, useState } from "react";
+import {
+	draftHref,
+	importDraftKey,
+	prepareImportDraft,
+	saveImportDraft,
+} from "@/features/import-center/draft";
+import { useAuth } from "@/hooks/use-auth";
+import { type Ref, useImperativeHandle, useRef, useState } from "react";
 import { Button } from "@school-clerk/ui/button";
-import { Paperclip, X } from "lucide-react";
+import { FileSpreadsheet, Paperclip, X } from "lucide-react";
+import Link from "next/link";
 import type { useAssistantController } from "./use-assistant-controller";
+export type AssistantAttachmentActions = { upload: (file: File) => void };
 export function AssistantAttachments({
 	controller: c,
-}: { controller: ReturnType<typeof useAssistantController> }) {
+	ref,
+}: {
+	controller: ReturnType<typeof useAssistantController>;
+	ref?: Ref<AssistantAttachmentActions>;
+}) {
 	const fileInput = useRef<HTMLInputElement>(null);
+	const uploadLock = useRef(false);
 	const [uploading, setUploading] = useState(false);
 	const [names, setNames] = useState<Record<string, string>>({});
+	const [importLink, setImportLink] = useState<{
+		scope: string;
+		href: string;
+		name: string;
+	}>();
+	const auth = useAuth();
+	const workspaceKey =
+		auth.profile?.auth?.userId === auth.id
+			? importDraftKey(auth.profile?.schoolId, auth.id, auth.sessionId)
+			: null;
+	const liveKey = useRef(workspaceKey);
+	liveKey.current = workspaceKey;
 	async function upload(file: File) {
+		if (uploadLock.current || c.busy) return;
+		uploadLock.current = true;
 		setUploading(true);
 		try {
+			if (/\.(csv|xlsx)$/i.test(file.name)) {
+				if (!workspaceKey)
+					throw new Error("Your school workspace is still loading.");
+				const draft = await prepareImportDraft(file, "Assistant");
+				if (liveKey.current !== workspaceKey) return;
+				saveImportDraft(workspaceKey, draft);
+				setImportLink({
+					scope: workspaceKey,
+					href: draftHref(draft),
+					name: draft.name,
+				});
+				return;
+			}
+			if (c.state.attachmentIds.length >= 5)
+				throw new Error("Remove a chat attachment to add another.");
 			const conversationId =
 				c.state.conversationId ?? (await c.api.assistant.create.mutate()).id;
 			c.state.set({ conversationId });
@@ -29,16 +72,18 @@ export function AssistantAttachments({
 		} catch (error) {
 			c.setError(error instanceof Error ? error.message : "Upload failed");
 		} finally {
+			uploadLock.current = false;
 			setUploading(false);
 			if (fileInput.current) fileInput.current.value = "";
 		}
 	}
+	useImperativeHandle(ref, () => ({ upload }));
 	return (
 		<div className="flex flex-wrap items-center gap-1">
 			<input
 				ref={fileInput}
 				type="file"
-				accept=".txt,.csv,.pdf,.png,.jpg,.jpeg"
+				accept=".txt,.csv,.xlsx,.pdf,.png,.jpg,.jpeg"
 				className="sr-only"
 				aria-label="Attach a file"
 				onChange={(e) => {
@@ -50,12 +95,22 @@ export function AssistantAttachments({
 				type="button"
 				size="sm"
 				variant="ghost"
-				disabled={uploading || c.busy || c.state.attachmentIds.length >= 5}
+				disabled={uploading || c.busy}
 				onClick={() => fileInput.current?.click()}
 			>
 				<Paperclip className="mr-1 size-4" />
 				{uploading ? "Uploading…" : "Attach file"}
 			</Button>
+			{importLink && workspaceKey === importLink.scope && (
+				<Button asChild size="sm" variant="outline">
+					<Link href={importLink.href}>
+						<FileSpreadsheet className="size-4" />
+						<span className="max-w-52 truncate">
+							Review import · {importLink.name}
+						</span>
+					</Link>
+				</Button>
+			)}
 			{c.state.attachmentIds.map((id) => (
 				<span
 					key={id}

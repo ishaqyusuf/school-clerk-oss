@@ -1,0 +1,89 @@
+import { expect, test } from "bun:test";
+import { getPaymentGroups, type ImportDraft } from "./model";
+import { parseImportFile } from "./parse.server";
+
+const csv = (rows: string) => new TextEncoder().encode(rows.trim());
+
+test("keeps the recorded date and historical obligation separate from the collection scope", async () => {
+	const file = await parseImportFile(
+		"fees.csv",
+		csv(`
+student_name,transaction_date,date_recorded,fee_type,amount_ngn,fee_period,collection_term,bank_reference
+حمزة محمد,,2026-04-16,SCHOOL_FEE,3000,Previous term,,0123
+`),
+	);
+	const draft: ImportDraft = {
+		...file,
+		id: "test",
+		entry: "Assistant",
+		decisions: {},
+		jobs: {},
+	};
+	const terms = [
+		{ id: "current", title: "Second term", session: "2026", draft: false },
+		{ id: "previous", title: "First term", session: "2026", draft: false },
+	];
+	const [group] = getPaymentGroups(draft, terms, "current").groups.values();
+	expect(group).toMatchObject({
+		termId: "current",
+		feeTermId: "previous",
+		rows: [
+			{ paymentDate: null, recordedDate: "2026-04-16", bankReference: "0123" },
+		],
+	});
+	const id = file.rows[0]?.id;
+	if (!id) throw new Error("Expected a parsed payment");
+	draft.decisions[id] = { date: "2026-04-16", dateFromRecorded: true };
+	const [confirmed] = getPaymentGroups(draft, terms, "current").groups.values();
+	expect(confirmed?.rows[0]?.paymentDate).toBe("2026-04-16");
+	expect(confirmed?.rows[0]?.sourceNote).toContain("explicitly confirmed");
+});
+
+test("holds linked payments until a profile is resolved and keeps unpaid salaries separate", async () => {
+	const bytes = csv(`
+record_id,student_name,staff_name,payment_type,amount,linked_record_id,payment_status
+s1,Maryam Example,,,,,
+p1,Maryam Example,,ENTRANCE_FORM,1000,s1,paid
+w1,,Teacher Example,WAGE,5000,,unpaid
+`);
+	const file = await parseImportFile("mixed.csv", bytes);
+	const draft: ImportDraft = {
+		...file,
+		id: "test",
+		entry: "Import",
+		decisions: {},
+		jobs: {},
+	};
+	const terms = [
+		{ id: "current", title: "Current", session: "2026", draft: false },
+	];
+	const blocked = getPaymentGroups(draft, terms, "current");
+	expect(blocked.scopes.get("p1")?.problem).toContain("linked profile");
+	expect([...blocked.groups.values()][0]?.rows[0]?.paymentStatus).toBe(
+		"UNPAID",
+	);
+	draft.decisions.s1 = { profileCreated: "verified-profile" };
+	const linked = getPaymentGroups(draft, terms, "current");
+	expect(linked.scopes.get("p1")?.problem).toBeUndefined();
+	expect(
+		[...linked.groups.values()].find((group) => group.mode === "STUDENT")
+			?.rows[0]?.counterpartyId,
+	).toBe("verified-profile");
+});
+
+test("preserves a bad date and an ambiguous status as review evidence", async () => {
+	const file = await parseImportFile(
+		"salary.csv",
+		csv(`
+staff name,date,amount,category,status
+Teacher Example,2026-02-30,1000,wages,pending confirmation
+`),
+	);
+	expect(file.rows[0]).toMatchObject({
+		date: null,
+		payable: false,
+		statusNeedsReview: true,
+		category: "Salaries",
+	});
+	expect(file.rows[0]?.source.fields).toContainEqual(["date", "2026-02-30", 2]);
+});

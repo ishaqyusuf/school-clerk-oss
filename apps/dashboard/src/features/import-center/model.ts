@@ -1,0 +1,204 @@
+import type { RouterOutputs } from "@api/trpc/routers/_app";
+import type { VerifyPaymentImportInput } from "@api/trpc/schemas/payment-import";
+
+export const IMPORT_CENTER_PATH = "/finance/import";
+export const IMPORT_FILE_LIMIT = 2 * 1024 * 1024;
+export const IMPORT_FILE_ACCEPT = ".csv,.xlsx";
+
+export type VerifyInput = VerifyPaymentImportInput;
+export type Verification = RouterOutputs["finance"]["verifyPaymentImport"];
+export type ImportTerm =
+	RouterOutputs["finance"]["getImportCenterTerms"]["terms"][number];
+export type Category =
+	| "Student payments"
+	| "Salaries"
+	| "Students"
+	| "Staff"
+	| "Unmapped rows";
+export type EntryPoint = "Import" | "Assistant";
+
+export type ImportRow = {
+	id: string;
+	lineNumber: number;
+	category: Category;
+	name: string;
+	amount: number | null;
+	date: string | null;
+	recordedDate: string | null;
+	type: VerifyInput["rows"][number]["paymentType"] | null;
+	payable: boolean;
+	feeTerm: string;
+	collectionTerm: string;
+	bankReference: string | null;
+	dependency: string | null;
+	classroom: string;
+	statusHint: string;
+	statusNeedsReview?: boolean;
+	source: {
+		sheet: string;
+		line: number;
+		fields: [string, string, number][];
+		note: string;
+	};
+};
+
+export type ImportFile = { name: string; rows: ImportRow[] };
+export type ImportDraft = ImportFile & {
+	id: string;
+	entry: EntryPoint;
+	decisions: Record<string, Decision>;
+	jobs: Record<string, string[]>;
+};
+
+export type Decision = {
+	date?: string;
+	dateFromRecorded?: boolean;
+	counterpartyId?: string;
+	streamId?: string;
+	itemId?: string | null;
+	collectionTermId?: string;
+	feeTermId?: string;
+	priorPostingReviewed?: boolean;
+	allowDuplicate?: boolean;
+	skipped?: boolean;
+	profileCreated?: string;
+};
+
+export type ReviewStatus =
+	| "Ready"
+	| "Needs decision"
+	| "Waiting on another row"
+	| "Possible duplicate"
+	| "Imported"
+	| "Skipped"
+	| "Importing";
+export const payableLabel = (row: ImportRow) =>
+	row.payable ? "Salary payable" : "Salary paid";
+
+export function termLabel(term: ImportTerm) {
+	return [term.session, term.title].filter(Boolean).join(" · ");
+}
+
+function termKey(text: string) {
+	return text
+		.normalize("NFKC")
+		.trim()
+		.toLowerCase()
+		.replace(/[·•]/g, " ")
+		.replace(/\s+/g, " ");
+}
+
+export function resolveTerm(
+	value: string,
+	terms: ImportTerm[],
+	fallback: string | null,
+) {
+	const key = termKey(value);
+	if (!key || key === "current term") return fallback;
+	if (key === "previous term" || key === "last term") {
+		const started = terms.filter((term) => !term.draft);
+		const index = started.findIndex((term) => term.id === fallback);
+		return index < 0 ? null : (started[index + 1]?.id ?? null);
+	}
+	const matches = terms.filter(
+		(term) =>
+			term.id === value ||
+			termKey(termLabel(term)) === key ||
+			termKey(term.title) === key,
+	);
+	return matches.length === 1 ? (matches[0]?.id ?? null) : null;
+}
+
+export function getPaymentGroups(
+	draft: ImportDraft,
+	terms: ImportTerm[],
+	current: string | null,
+) {
+	const groups = new Map<string, VerifyInput>();
+	const scopes = new Map<
+		string,
+		{ collection: string | null; fee: string | null; problem?: string }
+	>();
+	const referenceCounts = new Map<string, number>();
+	for (const row of draft.rows) {
+		if (row.bankReference && !draft.decisions[row.id]?.skipped)
+			referenceCounts.set(
+				row.bankReference,
+				(referenceCounts.get(row.bankReference) ?? 0) + 1,
+			);
+	}
+	for (const row of draft.rows) {
+		if (row.category !== "Student payments" && row.category !== "Salaries")
+			continue;
+		const decision = draft.decisions[row.id];
+		const collection =
+			decision?.collectionTermId ??
+			resolveTerm(row.collectionTerm, terms, current);
+		const fee =
+			row.category === "Student payments"
+				? (decision?.feeTermId ?? resolveTerm(row.feeTerm, terms, collection))
+				: collection;
+		const dependency = row.dependency
+			? draft.rows.find((candidate) => candidate.id === row.dependency)
+			: null;
+		const problem =
+			row.dependency &&
+			(!dependency || !draft.decisions[dependency.id]?.profileCreated)
+				? "Import the linked profile before this payment."
+				: !row.type || !row.name || row.amount === null || row.statusNeedsReview
+					? "Confirm the mapped fields and payment status."
+					: !collection || !fee
+						? "Confirm the collection and fee terms."
+						: terms.find((term) => term.id === collection)?.draft
+							? "The collection term is a draft. Choose an open term."
+							: undefined;
+		scopes.set(row.id, { collection, fee, problem });
+		if (
+			problem ||
+			!collection ||
+			!fee ||
+			!row.type ||
+			row.amount === null ||
+			decision?.skipped
+		)
+			continue;
+		const mode = row.category === "Salaries" ? "STAFF" : "STUDENT";
+		const key = JSON.stringify([mode, collection, fee]);
+		const group = groups.get(key) ?? {
+			mode,
+			termId: collection,
+			feeTermId: fee,
+			reviewLedger: true,
+			rows: [],
+		};
+		group.rows.push({
+			lineNumber: row.lineNumber,
+			paymentDate: decision?.date ?? row.date,
+			counterpartyName: row.name,
+			counterpartyId:
+				decision?.counterpartyId ??
+				(dependency
+					? draft.decisions[dependency.id]?.profileCreated
+					: undefined),
+			paymentType: row.type,
+			amount: row.amount,
+			paymentStatus: row.payable ? "UNPAID" : "PAID",
+			recordedDate: row.recordedDate,
+			bankReference: row.bankReference,
+			streamId: decision?.streamId,
+			itemId: decision?.itemId,
+			allowDuplicate: decision?.allowDuplicate,
+			sourceNote: [
+				row.source.note,
+				`${draft.name} · ${row.source.sheet} row ${row.source.line}.`,
+				decision?.dateFromRecorded
+					? "Transaction date explicitly confirmed from the recorded date."
+					: "",
+			]
+				.filter(Boolean)
+				.join(" "),
+		});
+		groups.set(key, group);
+	}
+	return { groups, scopes, referenceCounts };
+}

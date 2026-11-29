@@ -5,7 +5,43 @@ import JSZip from "jszip";
 import {
   generateAssessmentWorkbook,
   parseAssessmentWorkbook,
+  readXlsxWorkbook,
 } from "./workbook";
+
+test("reads spreadsheets with prefixed OOXML elements using the import reader", async () => {
+  const source = new ExcelJS.Workbook();
+  const sheet = source.addWorksheet("Student payments");
+  sheet.addRow(["student_name", "transaction_date", "amount"]);
+  sheet.addRow(["حمزة محمد", new Date("2026-04-15T00:00:00Z"), 3000]);
+  sheet.getCell("B2").numFmt = "yyyy-mm-dd";
+  const archive = await JSZip.loadAsync(await source.xlsx.writeBuffer());
+  for (const path of [
+    "xl/workbook.xml",
+    "xl/sharedStrings.xml",
+    "xl/styles.xml",
+    "xl/worksheets/sheet1.xml",
+  ]) {
+    const xml = await archive.file(path)!.async("string");
+    archive.file(
+      path,
+      xml
+        .replace(/<(\/?)([a-zA-Z][\w.-]*)(?=[\s/>])/g, "<$1x:$2")
+        .replace(
+          'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"',
+          'xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main"',
+        ),
+    );
+  }
+
+  const workbook = await readXlsxWorkbook(
+    await archive.generateAsync({ type: "uint8array" }),
+    { normalizeNamespace: true },
+  );
+  const parsed = workbook.getWorksheet("Student payments")!;
+  expect(parsed.getCell("A2").value).toBe("حمزة محمد");
+  expect(parsed.getCell("B2").value).toEqual(new Date("2026-04-15T00:00:00Z"));
+  expect(parsed.getCell("C2").value).toBe(3000);
+});
 
 const signingKey = "assessment-workbook-test-signing-key";
 

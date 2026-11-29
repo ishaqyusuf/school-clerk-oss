@@ -150,6 +150,63 @@ async function preflightWorkbookArchive(bytes: Uint8Array) {
       throw new Error("Workbook expands beyond the safe processing limit.");
     }
   }
+  return archive;
+}
+
+async function normalizeSpreadsheetNamespace(archive: JSZip) {
+  let changed = false;
+  for (const entry of Object.values(archive.files)) {
+    if (
+      entry.dir ||
+      !/^xl\/(?:workbook\.xml|styles\.xml|sharedStrings\.xml|worksheets\/[^/]+\.xml)$/.test(
+        entry.name,
+      )
+    )
+      continue;
+    const xml = await entry.async("string");
+    const root = xml.match(
+      /<(\w+):(?:workbook|styleSheet|sst|worksheet)\b[^>]*>/,
+    );
+    const namespace =
+      "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+    if (
+      !root?.[1] ||
+      !new RegExp(`xmlns:${root[1]}=["']${namespace}["']`).test(root[0])
+    )
+      continue;
+    const prefix = root[1];
+    const matcher = new RegExp(
+      `<(?:!\\[CDATA\\[[\\s\\S]*?\\]\\]>|!--[\\s\\S]*?-->|/?${prefix}:[\\w.-]+(?=[\\s/>]))`,
+      "g",
+    );
+    const normalized = xml.replace(matcher, (markup) =>
+      markup.startsWith("<!") ? markup : markup.replace(`${prefix}:`, ""),
+    );
+    archive.file(entry.name, normalized);
+    changed = true;
+  }
+  return changed
+    ? archive.generateAsync({ type: "uint8array", compression: "DEFLATE" })
+    : null;
+}
+
+export async function readXlsxWorkbook(
+  bytes: Uint8Array,
+  options?: { normalizeNamespace?: boolean },
+) {
+  if (bytes.byteLength > MAX_WORKBOOK_BYTES) {
+    throw new Error("Workbook exceeds the 10 MB upload limit.");
+  }
+  const archive = await preflightWorkbookArchive(bytes);
+  const normalized = options?.normalizeNamespace
+    ? await normalizeSpreadsheetNamespace(archive)
+    : null;
+  const workbook = new ExcelJS.Workbook();
+  const xlsxInput = Buffer.from(normalized ?? bytes) as unknown as Parameters<
+    typeof workbook.xlsx.load
+  >[0];
+  await workbook.xlsx.load(xlsxInput);
+  return workbook;
 }
 
 function writeHeaders({
@@ -361,16 +418,7 @@ export async function parseAssessmentWorkbook(
   bytes: Uint8Array,
   { signingKey }: WorkbookSecurityOptions,
 ): Promise<ParsedAssessmentWorkbook> {
-  if (bytes.byteLength > MAX_WORKBOOK_BYTES) {
-    throw new Error("Workbook exceeds the 10 MB upload limit.");
-  }
-  await preflightWorkbookArchive(bytes);
-
-  const workbook = new ExcelJS.Workbook();
-  const xlsxInput = Buffer.from(bytes) as unknown as Parameters<
-    typeof workbook.xlsx.load
-  >[0];
-  await workbook.xlsx.load(xlsxInput);
+  const workbook = await readXlsxWorkbook(bytes);
   rejectFormulaValues(workbook);
   if (
     workbook.worksheets.length !== 2 ||

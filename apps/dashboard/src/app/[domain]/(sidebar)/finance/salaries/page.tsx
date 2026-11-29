@@ -14,7 +14,7 @@ export default async function Page() {
 			filter={{ payerType: "STAFF", unpaidOnly: true }}
 			headerAction={
 				<div className="flex flex-wrap gap-2">
-					<PaymentImportAction mode="STAFF" />
+					<PaymentImportAction />
 					<CreateSalariesAction />
 					<PaySalariesAction />
 				</div>

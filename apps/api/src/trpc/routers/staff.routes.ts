@@ -814,6 +814,13 @@ export const staffRouter = createTRPCRouter({
 			});
 		}),
 
+	createImportProfile: moduleProcedure(["STAFF_MANAGEMENT", "BILLING_FINANCE"], { roles: ["Admin"] })
+		.input(z.object({ name: z.string().trim().min(1).max(200), title: z.string().trim().max(100).optional() }))
+		.mutation(({ ctx, input }) => ctx.db.staffProfile.create({
+			data: { name: input.name, title: input.title || null, schoolProfileId: ctx.profile.schoolId, inviteStatus: "NOT_SENT" },
+			select: { id: true, name: true },
+		})),
+
 	deleteStaff: staffProcedure
 		.input(deleteStaffSchema)
 		.mutation(async ({ input, ctx }) => {

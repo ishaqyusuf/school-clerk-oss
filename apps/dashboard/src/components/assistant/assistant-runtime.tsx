@@ -35,7 +35,7 @@ import { AssistantResult, ResultDetails } from "./assistant-results";
 import { AssistantFiles } from "./assistant-files";
 import { AssistantExports } from "./assistant-exports";
 import { AssistantSettings } from "./assistant-settings";
-import { AssistantAttachments } from "./assistant-attachments";
+import { AssistantAttachments, type AssistantAttachmentActions } from "./assistant-attachments";
 import { AssistantAnswer } from "./assistant-answer";
 import {
 	type AssistantReview,
@@ -62,6 +62,7 @@ export function AssistantRuntime() {
 	const [feedback, setFeedback] = useState<string | null>(null);
 	const trayId = useId();
 	const trigger = useRef<HTMLButtonElement>(null);
+	const attachments = useRef<AssistantAttachmentActions>(null);
 	const reviewScope = JSON.stringify([state.scope, state.conversationId]);
 	const [tray, setTray] = useState<{
 		scope: string;
@@ -506,6 +507,13 @@ export function AssistantRuntime() {
 				/>
 			)}
 			<form
+				onDragOver={(event) => { if (event.dataTransfer.types.includes("Files")) event.preventDefault(); }}
+				onDrop={(event) => {
+					const file = event.dataTransfer.files[0];
+					if (!file) return;
+					event.preventDefault();
+					attachments.current?.upload(file);
+				}}
 				onSubmit={(event) => {
 					event.preventDefault();
 					void c.send();
@@ -517,7 +525,7 @@ export function AssistantRuntime() {
 				)}
 			>
 				<div className="mx-auto max-w-3xl">
-					<AssistantAttachments controller={c} />
+					<AssistantAttachments controller={c} ref={attachments} />
 					<Textarea
 						ref={composer}
 						dir="auto"

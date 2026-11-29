@@ -12,6 +12,13 @@ export const paymentImportTypeSchema = z.enum([
 const paymentDateSchema = z
 	.string()
 	.regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD")
+	.refine((value) => {
+		const date = new Date(`${value}T00:00:00Z`);
+		return (
+			Number.isFinite(date.getTime()) &&
+			date.toISOString().slice(0, 10) === value
+		);
+	}, "Enter a valid calendar date")
 	.optional()
 	.nullable();
 
@@ -22,6 +29,9 @@ export const paymentImportSourceRowSchema = z.object({
 	paymentType: paymentImportTypeSchema,
 	amount: z.coerce.number().positive(),
 	sourceNote: z.string().trim().optional().nullable(),
+	recordedDate: paymentDateSchema,
+	bankReference: z.string().trim().min(1).max(160).optional().nullable(),
+	paymentStatus: z.enum(["PAID", "UNPAID"]).optional(),
 	counterpartyId: z.string().optional().nullable(),
 	streamId: z.string().optional().nullable(),
 	itemId: z.string().optional().nullable(),
@@ -32,12 +42,16 @@ export const paymentImportSourceRowSchema = z.object({
 export const verifyPaymentImportSchema = z.object({
 	mode: paymentImportModeSchema,
 	termId: z.string().min(1),
+	feeTermId: z.string().min(1).optional(),
+	reviewLedger: z.boolean().optional(),
 	rows: z.array(paymentImportSourceRowSchema).min(1).max(1_000),
 });
 
 export const startPaymentImportJobSchema = z.object({
 	mode: paymentImportModeSchema,
 	termId: z.string().min(1),
+	feeTermId: z.string().min(1).optional(),
+	reviewLedger: z.boolean().optional(),
 	method: z.string().trim().optional().nullable(),
 	sourceFileName: z.string().trim().optional().nullable(),
 	rows: z
@@ -48,7 +62,7 @@ export const startPaymentImportJobSchema = z.object({
 				})
 				.superRefine((row, ctx) => {
 					if (row.skip) return;
-					if (!row.paymentDate) {
+					if (!row.paymentDate && row.paymentStatus !== "UNPAID") {
 						ctx.addIssue({
 							code: z.ZodIssueCode.custom,
 							path: ["paymentDate"],

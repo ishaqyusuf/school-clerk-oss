@@ -1743,10 +1743,16 @@ export async function reverseFinancePayment(
 	ctx: TRPCContext,
 	input: { paymentId: string; note?: string },
 ) {
+	return ctx.db.$transaction((tx) => reverseFinancePaymentInTransaction(ctx, tx, input));
+}
+
+export async function reverseFinancePaymentInTransaction(
+	ctx: TRPCContext,
+	tx: FinanceTransaction,
+	input: { paymentId: string; note?: string },
+) {
 	requireFinanceWriteAccess(ctx);
 	const schoolProfileId = requireSchoolId(ctx);
-
-	return ctx.db.$transaction(async (tx) => {
 		const payment = await tx.financePayment.findFirst({
 			where: { id: input.paymentId, schoolProfileId },
 			include: {
@@ -1831,7 +1837,6 @@ export async function reverseFinancePayment(
 		}
 
 		return { success: true };
-	});
 }
 
 function assertFinanceTransferInput(ctx: TRPCContext, input: FinanceTransferInput) {

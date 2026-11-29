@@ -55,9 +55,11 @@ import {
 } from "../../db/queries/finance-collections";
 import {
 	getPaymentImportJob,
+	getImportCenterTerms,
 	retryPaymentImportJob,
 	startPaymentImportJob,
 	verifyPaymentImport,
+	undoPaymentImportRow,
 } from "../../db/queries/payment-import";
 import {
   type TRPCContext,
@@ -514,6 +516,13 @@ export const financeRouter = createTRPCRouter({
 	verifyPaymentImport: studentFinanceProcedure
 		.input(verifyPaymentImportSchema)
 		.mutation(({ ctx, input }) => verifyPaymentImport(ctx, input)),
+	getImportCenterTerms: studentFinanceProcedure.query(({ ctx }) => getImportCenterTerms(ctx)),
+	undoPaymentImportRow: studentFinanceProcedure
+		.input(z.object({ jobId: z.string().uuid(), rowId: z.string().uuid() }))
+		.mutation(({ ctx, input }) => {
+			if (!input.jobId || !input.rowId) throw new TRPCError({ code: "BAD_REQUEST" });
+			return undoPaymentImportRow(ctx, { jobId: input.jobId, rowId: input.rowId });
+		}),
 
 	startPaymentImportJob: studentFinanceProcedure
 		.input(startPaymentImportJobSchema)
