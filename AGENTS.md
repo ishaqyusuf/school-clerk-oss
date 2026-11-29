@@ -27,8 +27,8 @@ Final responses must include the Brain files updated, or `No Brain documentation
 ## Project Commands
 
 - Package manager: `bun`.
-- Never start a development server in the agent's current shell. Reuse an already-running stack when available.
-- If dev is required and no suitable stack is running, create a new tab in the already-open cmux session and run exactly `jd school-clerk dev --local -f marketing dashboard school-site`. If cmux is unavailable, mark the active goal blocked instead of starting dev elsewhere.
+- Reuse an already-running development stack when available. Otherwise, run the needed services directly in your terminal with `jd school-clerk dev --local -f <services>`.
+- For the full local stack, run `jd school-clerk dev --local -f marketing dashboard school-site`.
 - Use the HTTPS URLs reported by the active shared Portless proxy for `school-clerk`, `school-clerk-dashboard`, and `school-clerk-site`; do not hardcode a proxy port in commands or links.
 - Reuse the active shared proxy configuration. Do not stop or reconfigure it merely to force port-free URLs.
 - Generate Prisma client with `bun run db:generate`.
