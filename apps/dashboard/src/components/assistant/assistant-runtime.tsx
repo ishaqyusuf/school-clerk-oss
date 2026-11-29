@@ -1,4 +1,5 @@
 "use client";
+import { useStudentParams } from "@/hooks/use-student-params";
 import { useQuickAssistantStore } from "@/store/quick-assistant";
 import { createPortal } from "react-dom";
 import { useEffect, useRef, useState } from "react";
@@ -40,6 +41,9 @@ export function AssistantRuntime() {
 	const { state } = c;
 	const router = useRouter();
 	const params = useSearchParams();
+	const { createStudent, createStudentReturnTo } = useStudentParams();
+	const reviewingEnrollment =
+		createStudent && createStudentReturnTo === "assistant";
 	const [historyOpen, setHistoryOpen] = useState(false);
 	const [settingsOpen, setSettingsOpen] = useState(false);
 	const [search, setSearch] = useState("");
@@ -758,7 +762,7 @@ export function AssistantRuntime() {
 	return createPortal(
 		<aside
 			aria-label="Quick Assistant"
-			hidden={!state.opened}
+			hidden={!state.opened || reviewingEnrollment}
 			className="print:hidden fixed inset-x-2 bottom-2 z-[70] h-[min(680px,calc(100dvh-1rem))] overflow-hidden rounded-xl border shadow-xl sm:left-auto sm:right-5 sm:bottom-5 sm:w-[440px]"
 		>
 			{content}

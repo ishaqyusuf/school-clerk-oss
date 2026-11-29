@@ -179,7 +179,7 @@ test("an unmatched Arabic form fee prepares new admission and keeps the amount f
 			},
 		},
 	});
-	expect(searches).toEqual(["roster", "directory"]);
+	expect(searches).toEqual(["directory", "roster", "directory"]);
 	expect(proposals).toEqual([]);
 });
 
@@ -199,5 +199,25 @@ test("an admission payment for a known student keeps their existing profile", as
 			},
 		},
 	});
-	expect(searches).toEqual(["roster"]);
+	expect(searches).toEqual(["directory"]);
+});
+
+test("an admission fee shows both on-roster and directory namesakes for explicit selection", async () => {
+	const { run, searches } = fixture([
+		student("enrolled", [enrollment]),
+		student("not-enrolled"),
+	]);
+	expect(
+		await run("prepareStudentCollection", {
+			students: [{ ...row, fee: "admission fee", amount: 1000 }],
+		}),
+	).toMatchObject({
+		data: {
+			card: {
+				action: "student_payment",
+				matches: [[{ id: "enrolled" }, { id: "not-enrolled" }]],
+			},
+		},
+	});
+	expect(searches).toEqual(["directory"]);
 });

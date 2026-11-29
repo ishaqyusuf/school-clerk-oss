@@ -68,6 +68,7 @@ export function AssistantResult({
 	proposalStatuses: {
 		id?: string;
 		status?: string;
+		result?: unknown;
 		expiresAt?: string | Date;
 	}[];
 	onDecide: (id: string, approve: boolean) => void;
@@ -98,6 +99,7 @@ export function AssistantResult({
 					card={card}
 					draftId={draftId}
 					status={draft?.status}
+					result={draft?.result}
 					expiresAt={
 						typeof data?.expiresAt === "string" ? data.expiresAt : undefined
 					}

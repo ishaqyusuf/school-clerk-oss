@@ -9,7 +9,7 @@ import { Form } from "../forms/student-form";
 import { StudentFormAction } from "../forms/student-form-action";
 import { FormContext } from "../students/form-context";
 import Sheet from "@school-clerk/ui/custom/sheet";
-export function StudentCreateSheet({}) {
+export function StudentCreateSheet() {
   const { createStudent, createStudentPrefillName, createStudentReturnTo, setParams } =
     useStudentParams();
   const isOpen = createStudent;
@@ -28,7 +28,7 @@ export function StudentCreateSheet({}) {
       name: assistant?.givenName ?? assistant?.name ?? createStudentPrefillName ?? "",
       surname: assistant?.surname ?? "",
       otherName: assistant?.otherName ?? "",
-      gender: "Male" as const,
+      gender: assistant ? undefined : ("Male" as const),
       dob: null,
       classRoomId: assistant?.classroomId ?? null,
       admissionType: assistant?.admissionType ?? (assistant?.fees.length ? "NEW_ADMISSION" as const : "UNCLASSIFIED" as const),
@@ -81,10 +81,10 @@ export function StudentCreateSheet({}) {
           </FormContext>
         ) : (
           <Sheet.Content>
-            <div role="status" className="min-w-0 space-y-2 py-6 text-sm">
-              <p>{auth.isPending || auth.isProfileLoading ? "Loading your registration workspace…" : "Registration workspace is unavailable."}</p>
-              <p className="text-muted-foreground">Wait for your school context to load, or close this form and refresh before entering student details.</p>
-            </div>
+            <output className="block min-w-0 space-y-2 py-6 text-sm">
+              <span className="block">{auth.isPending || auth.isProfileLoading ? "Loading your registration workspace…" : "Registration workspace is unavailable."}</span>
+              <span className="block text-muted-foreground">Wait for your school context to load, or close this form and refresh before entering student details.</span>
+            </output>
           </Sheet.Content>
         )}
       </Sheet>

@@ -61,6 +61,8 @@ export function studentFeeLabel(value: string) {
 			"fee",
 			"school fee",
 			"school fees",
+			"term fee",
+			"term fees",
 			"tuition",
 			"tuition fee",
 			"tuition fees",
@@ -89,11 +91,14 @@ export const studentPaymentDraft = z
 	})
 	.strict();
 
+const salaryStatus = z.enum(["paid", "unpaid"]);
+
 export const salaryDraft = z
 	.object({
 		name,
 		amount: assistantMoney,
 		salaryMode: z.enum(["existing", "one_off"]).optional(),
+		salaryStatus: salaryStatus.optional(),
 		...paymentDetails,
 	})
 	.strict();
@@ -168,6 +173,7 @@ export const accountActionCard = z.discriminatedUnion("action", [
 			.max(12),
 		matches: z.array(studentCandidates).max(12),
 		canEnroll: z.boolean().optional(),
+		classroomId: id.optional(),
 	}),
 	salaryDraft.extend({
 		action: z.literal("staff_payment"),
@@ -207,6 +213,7 @@ export type AssistantAccountAction =
 			})[];
 			matches: AccountStudent[][];
 			canEnroll?: boolean;
+			classroomId?: string;
 			transferTotal?: number;
 	  })
 	| (PaymentHints & {
@@ -214,6 +221,7 @@ export type AssistantAccountAction =
 			name: string;
 			amount: number;
 			salaryMode?: "existing" | "one_off";
+			salaryStatus?: "paid" | "unpaid";
 			matches: AccountPerson[];
 	  })
 	| {
@@ -281,6 +289,7 @@ export const accountActionSubmission = z.discriminatedUnion("action", [
 			chargeId: id.optional(),
 			streamId: id.optional(),
 			amount: assistantMoney,
+			salaryStatus: salaryStatus.optional(),
 			...submittedPayment,
 		})
 		.strict(),

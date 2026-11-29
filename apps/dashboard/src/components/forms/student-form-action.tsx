@@ -103,12 +103,13 @@ export function StudentFormAction({
 	const feePayments = watch("feePayments") ?? [];
 	const classroomDepartmentId = watch("classRoomId") || null;
 	const needsFeePreview = registrationPolicy.billingEnabled && Boolean(classroomDepartmentId || feePayments.length || watch("selectedOptionalFeeItemIds")?.length);
+	const studentGender = watch("gender");
 	const feePreview = useStudentFeePreview({
 		sessionTermId: auth.profile?.termId || "", classroomDepartmentId,
-		admissionType: watch("admissionType"), studentGender: watch("gender"),
-	}, needsFeePreview && !data);
+		admissionType: watch("admissionType"), studentGender,
+	}, needsFeePreview && !data && Boolean(studentGender));
 	const blockedByPreview = needsFeePreview && !feePreview.data;
-	const assistantDraftIncomplete = (requireClassroom && !classroomDepartmentId) ||
+	const assistantDraftIncomplete = (requireClassroom && (!classroomDepartmentId || !studentGender)) ||
 		(expectedPaymentCount !== undefined && feePayments.filter((fee) => fee.amount > 0).length < expectedPaymentCount);
 	const blockedByPolicy = !registrationPolicy.ready;
 	const totalPayingNow = feePayments.reduce(
@@ -116,8 +117,10 @@ export function StudentFormAction({
 		0,
 	);
 
+	const { id: userId, sessionId: loginSessionId, profile } = auth;
+	const schoolId = profile?.schoolId;
 	const scopeReady = !auth.isPending && !auth.isProfileLoading && !auth.isProfileError &&
-		!!auth.id && !!auth.sessionId && !!auth.profile?.schoolId && auth.profile.auth?.userId === auth.id;
+		!!userId && !!loginSessionId && !!schoolId && profile.auth?.userId === userId;
 	const onSubmit = (formData: CreateStudentInput) => {
 		if (!scopeReady) {
 			toast({ title: "Your registration workspace is unavailable. Reopen the form before saving.", variant: "error" });
@@ -128,8 +131,8 @@ export function StudentFormAction({
 			return;
 		}
 		mutate({ ...formData, submissionScope: {
-			schoolId: auth.profile!.schoolId!, userId: auth.id!, loginSessionId: auth.sessionId!,
-			schoolSessionId: auth.profile?.sessionId || null, sessionTermId: auth.profile?.termId || null,
+			schoolId, userId, loginSessionId,
+			schoolSessionId: profile.sessionId || null, sessionTermId: profile.termId || null,
 		} });
 	};
 
@@ -158,17 +161,19 @@ export function StudentFormAction({
 					</p>
 				</div>
 				<div className="flex flex-wrap gap-2">
-					<Button
-						className="min-h-11"
-						size="sm"
-						variant="outline"
-						onClick={() => {
-							reset();
-							resetForm();
-						}}
-					>
-						Create New
-					</Button>
+					{studentParams.createStudentReturnTo !== "assistant" && (
+						<Button
+							className="min-h-11"
+							size="sm"
+							variant="outline"
+							onClick={() => {
+								reset();
+								resetForm();
+							}}
+						>
+							Create New
+						</Button>
+					)}
 					<Button
 						className="min-h-11"
 						size="sm"
@@ -234,9 +239,15 @@ export function StudentFormAction({
 				})}
 			>
 				<SubmitButton className="min-h-11 w-full whitespace-normal" size="sm" isSubmitting={isPending} disabled={assistantDraftIncomplete || blockedByPreview || blockedByPolicy || !scopeReady}>
-					{blockedByPolicy ? "Check registration settings" : blockedByPreview ? "Review fee preview" : totalPayingNow > 0
-						? `Create student & record ${currencyFormatter.format(totalPayingNow)}`
-						: "Create student"}
+					{blockedByPolicy
+						? "Check registration settings"
+						: requireClassroom && !studentGender
+							? "Choose gender"
+							: blockedByPreview
+								? "Review fee preview"
+								: totalPayingNow > 0
+									? `Create student & record ${currencyFormatter.format(totalPayingNow)}`
+									: "Create student"}
 				</SubmitButton>
 			</form>
 		</div>

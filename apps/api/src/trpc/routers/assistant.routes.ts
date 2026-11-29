@@ -2,6 +2,7 @@ import {
 	accountActionDecision,
 	accountOptions,
 	completeAccountAction,
+	createStaffForSalaryDraft,
 	salaryOptions,
 } from "../../assistant/account-actions";
 import { createConversationExport } from "../../assistant/artifacts";
@@ -26,6 +27,11 @@ export const assistantRouter = createTRPCRouter({
 	completeAccountAction: authenticatedProcedure
 		.input(accountActionDecision)
 		.mutation(({ ctx, input }) => completeAccountAction(ctx, input)),
+	createStaffForSalaryDraft: authenticatedProcedure
+		.input(z.object({ draftId: id }).strict())
+		.mutation(({ ctx, input }) =>
+			createStaffForSalaryDraft(ctx, input.draftId),
+		),
 	accountOptions: authenticatedProcedure
 		.input(z.object({ action: z.enum(["staff_payment", "transfer"]) }))
 		.query(({ ctx, input }) => accountOptions(ctx, input.action)),

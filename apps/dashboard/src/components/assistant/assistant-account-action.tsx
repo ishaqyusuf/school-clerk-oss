@@ -166,46 +166,50 @@ type StudentMatch = Action<"student_payment">["matches"][number][number];
 type StudentChargeData = RouterOutputs["finance"]["getStudentOpenCharges"];
 type PaymentLine = { studentId: string; chargeId?: string; amount: string };
 
-function StudentCards({
+function PersonCards({
+	label = "Matching students",
+	fallback = "Student record",
 	matches,
 	value,
 	onChange,
 }: {
+	label?: string;
+	fallback?: string;
 	matches: StudentMatch[];
 	value: string;
 	onChange: (id: string) => void;
 }) {
 	return (
-		<fieldset className="grid min-w-0 gap-2">
-			<legend className="sr-only">Matching students</legend>
-			{matches.map((student) => (
-				<Button
-					key={student.id}
-					type="button"
-					variant={value === student.id ? "secondary" : "outline"}
-					aria-pressed={value === student.id}
-					className="h-auto min-h-11 min-w-0 flex-col items-start gap-0 whitespace-normal p-3 text-start"
-					onClick={() => onChange(student.id)}
-				>
-					<span dir="auto">{student.name}</span>
-					<span className="text-xs text-muted-foreground">
-						{student.enrollment === "needs_review"
-							? "Enrollment needs review"
-							: student.detail ||
-								(student.enrollment === "not_enrolled"
-									? "No current class"
-									: "Student record")}
-					</span>
-				</Button>
-			))}
+		<fieldset className="min-w-0">
+			<legend className="text-sm font-medium">{label}</legend>
+			<div className="flex w-full min-w-0 snap-x gap-2 overflow-x-auto py-1">
+				{matches.map((student) => (
+					<Button
+						key={student.id}
+						type="button"
+						variant={value === student.id ? "secondary" : "outline"}
+						aria-pressed={value === student.id}
+						className="h-auto min-h-11 w-48 max-w-full shrink-0 snap-start flex-col items-start gap-0 whitespace-normal p-3 text-start only:w-full"
+						onClick={() => onChange(student.id)}
+					>
+						<span dir="auto">{student.name}</span>
+						<span className="text-xs text-muted-foreground">
+							{student.enrollment === "needs_review"
+								? "Enrollment needs review"
+								: student.detail ||
+									(student.enrollment === "not_enrolled"
+										? "No current class"
+										: fallback)}
+						</span>
+					</Button>
+				))}
+			</div>
 		</fieldset>
 	);
 }
 
 function initialStudentId(matches: StudentMatch[]) {
-	const exact = matches.filter((match) => match.exactName);
-	if (exact.length === 1 && matches.length < 8) return exact[0]?.id ?? "";
-	return matches.length === 1 && matches[0]?.exactName === undefined
+	return matches.length === 1 && matches[0]?.exactName !== false
 		? initialId(matches)
 		: "";
 }
@@ -232,15 +236,25 @@ function StudentRegistrationReview({
 	const matches = card.matches ?? [];
 	const [studentId, setStudentId] = useState(() => initialStudentId(matches));
 	const [enrolledId, setEnrolledId] = useState("");
+	const [newStudent, setNewStudent] = useState(false);
 	const match = matches.find((item) => item.id === studentId);
-	if (matches.length) {
+	if (matches.length && !newStudent) {
 		return (
 			<div className="grid min-w-0 gap-2 text-sm">
-				<StudentCards
+				<PersonCards
 					matches={matches}
 					value={studentId}
 					onChange={setStudentId}
 				/>
+				<Button
+					type="button"
+					variant="ghost"
+					className="min-h-11 justify-self-start"
+					disabled={busy}
+					onClick={() => setNewStudent(true)}
+				>
+					Different student
+				</Button>
 				{match &&
 					(match.enrollment === "enrolled" || match.id === enrolledId) && (
 						<output className="text-sm">
@@ -270,11 +284,23 @@ function StudentRegistrationReview({
 				</p>
 			))}
 			<AssistantClassroomPicker value={classroomId} onSelect={setClassroomId} />
+			{newStudent && (
+				<Button
+					type="button"
+					variant="ghost"
+					className="min-h-11 justify-self-start"
+					onClick={() => setNewStudent(false)}
+				>
+					Back to existing students
+				</Button>
+			)}
 			<Button
 				type="button"
 				className="min-h-11 justify-self-start"
 				disabled={busy || !classroomId}
-				onClick={() => openRegistration({ ...card, classroomId })}
+				onClick={() =>
+					openRegistration({ ...card, classroomId, matches: undefined })
+				}
 			>
 				Review enrollment
 			</Button>
@@ -293,6 +319,9 @@ function StudentPaymentLine({
 	enrollment,
 	canEnroll,
 	allowRegistration,
+	initialClassroomId,
+	transferTotal,
+	pending,
 	paymentDetails,
 	setLine,
 }: {
@@ -306,6 +335,9 @@ function StudentPaymentLine({
 	enrollment?: StudentMatch["enrollment"];
 	canEnroll: boolean;
 	allowRegistration: boolean;
+	initialClassroomId?: string;
+	transferTotal?: number;
+	pending: boolean;
 	paymentDetails: Pick<
 		Action<"student_payment">,
 		"date" | "method" | "reference"
@@ -314,11 +346,21 @@ function StudentPaymentLine({
 }) {
 	const openRegistration = useOpenRegistration();
 	const [enrollmentRequested, setEnrollmentRequested] = useState(false);
-	const [classroomId, setClassroomId] = useState<string>();
+	const [newStudent, setNewStudent] = useState(false);
+	const [classroomId, setClassroomId] = useState(initialClassroomId);
+	const [admissionType, setAdmissionType] = useState<
+		"NEW_ADMISSION" | "RETURNING"
+	>();
 	const fee = student.fee || "Tuition";
 	const admission = studentFeeLabel(fee) === "admission form";
 	const amount = assistantMoney.safeParse(line.amount);
 	const showEnrollment = enrollmentRequested || admission;
+	const createNew = allowRegistration && (!matches.length || newStudent);
+	const classification = admission ? "NEW_ADMISSION" : admissionType;
+	const balanced =
+		amount.success &&
+		(transferTotal === undefined ||
+			Math.round(amount.data * 100) === Math.round(transferTotal * 100));
 	const feeTermLabel =
 		student.paidForTerm === "previous" ? "Previous term" : "Current term";
 	const canPay =
@@ -339,10 +381,14 @@ function StudentPaymentLine({
 	return (
 		<div className="grid min-w-0 gap-2 rounded-md border p-3">
 			{matches.length > 0 ? (
-				<StudentCards
+				<PersonCards
+					label={
+						admission ? "Is this the existing student?" : "Matching students"
+					}
 					matches={displayedMatches}
 					value={line.studentId}
 					onChange={(studentId) => {
+						setNewStudent(false);
 						setEnrollmentRequested(false);
 						setLine({ ...line, studentId, chargeId: undefined });
 					}}
@@ -353,37 +399,86 @@ function StudentPaymentLine({
 					<bdi className="font-medium">{student.name}</bdi>.
 				</p>
 			)}
-			{(allowRegistration || (canEnroll && enrollment === "not_enrolled")) &&
-				!showEnrollment && (
-					<Button
-						type="button"
-						variant="outline"
-						className="min-h-11 justify-self-start"
-						onClick={() => setEnrollmentRequested(true)}
-					>
-						{allowRegistration
-							? "Register and choose a class"
-							: "Choose a class to enroll"}
-					</Button>
-				)}
-			{allowRegistration && showEnrollment && (
+			{matches.length > 0 && allowRegistration && !newStudent && (
+				<Button
+					type="button"
+					variant="ghost"
+					className="min-h-11 justify-self-start"
+					disabled={pending}
+					onClick={() => {
+						setNewStudent(true);
+						setLine({ ...line, studentId: "", chargeId: undefined });
+					}}
+				>
+					Different student
+				</Button>
+			)}
+			{canEnroll && enrollment === "not_enrolled" && !showEnrollment && (
+				<Button
+					type="button"
+					variant="outline"
+					className="min-h-11 justify-self-start"
+					onClick={() => setEnrollmentRequested(true)}
+				>
+					Choose a class to enroll
+				</Button>
+			)}
+			{createNew && (
 				<>
 					<AssistantClassroomPicker
 						value={classroomId}
-						onSelect={setClassroomId}
+						onSelect={(id) => {
+							setClassroomId(id);
+							setAdmissionType(undefined);
+						}}
 					/>
+					{classroomId && !admission && (
+						<fieldset className="min-w-0">
+							<legend className="pb-1 text-sm font-medium">
+								Is this a new admission?
+							</legend>
+							<div className="flex flex-wrap gap-2">
+								<Button
+									type="button"
+									variant={
+										admissionType === "NEW_ADMISSION" ? "secondary" : "outline"
+									}
+									aria-pressed={admissionType === "NEW_ADMISSION"}
+									onClick={() => setAdmissionType("NEW_ADMISSION")}
+								>
+									New admission
+								</Button>
+								<Button
+									type="button"
+									variant={
+										admissionType === "RETURNING" ? "secondary" : "outline"
+									}
+									aria-pressed={admissionType === "RETURNING"}
+									onClick={() => setAdmissionType("RETURNING")}
+								>
+									Returning
+								</Button>
+							</div>
+						</fieldset>
+					)}
 					<Button
 						type="button"
 						variant="outline"
 						className="min-h-11 justify-self-start"
-						disabled={!classroomId || !amount.success}
+						disabled={pending || !classroomId || !classification || !balanced}
 						onClick={() => {
-							if (!classroomId || !amount.success) return;
+							if (
+								!classroomId ||
+								!classification ||
+								!balanced ||
+								!amount.success
+							)
+								return;
 							openRegistration({
 								action: "register_student",
 								name: student.name,
 								classroomId,
-								admissionType: "NEW_ADMISSION",
+								admissionType: classification,
 								fees: [{ name: fee, amount: amount.data }],
 								...paymentDetails,
 							});
@@ -399,6 +494,7 @@ function StudentPaymentLine({
 				line.studentId && (
 					<AssistantExistingEnrollment
 						studentId={line.studentId}
+						classroomId={initialClassroomId}
 						firstAdmission={admission}
 						onEnrolled={() => setEnrollmentRequested(false)}
 					/>
@@ -445,7 +541,10 @@ function StudentPaymentForm({
 	const trpc = useTRPC();
 	const [lines, setLines] = useState<PaymentLine[]>(() =>
 		card.students.map((student, index) => ({
-			studentId: initialStudentId(card.matches[index] ?? []),
+			studentId:
+				studentFeeLabel(student.fee ?? "") === "admission form"
+					? ""
+					: initialStudentId(card.matches[index] ?? []),
 			amount: String(student.amount),
 		})),
 	);
@@ -484,11 +583,14 @@ function StudentPaymentForm({
 			)
 				? candidate?.enrollment
 				: undefined;
+		const label = studentFeeLabel(student.fee || "Tuition");
 		const feeChoices = (charges?.data?.charges ?? []).filter(
 			(charge) =>
-				!student.paidForTermId || charge.termId === student.paidForTermId,
+				(!student.paidForTermId || charge.termId === student.paidForTermId) &&
+				(!student.fee ||
+					(label !== "admission form" && label !== "tuition") ||
+					studentFeeLabel(charge.title) === label),
 		);
-		const label = studentFeeLabel(student.fee || "Tuition");
 		const matchingFees = feeChoices.filter(
 			(charge) => studentFeeLabel(charge.title) === label,
 		);
@@ -548,7 +650,7 @@ function StudentPaymentForm({
 		>
 			{card.students.some((student) => student.paidForTermId) && (
 				<p className="text-sm text-muted-foreground">
-					Collected in the current term
+					Paid · Recorded in the current term on approval
 				</p>
 			)}
 			{reviews.map(
@@ -567,9 +669,11 @@ function StudentPaymentForm({
 						chargeData={charges?.data}
 						loading={Boolean(charges?.isPending)}
 						canEnroll={card.canEnroll !== false}
+						initialClassroomId={card.classroomId}
+						transferTotal={card.transferTotal}
+						pending={pending}
 						allowRegistration={
 							card.canEnroll !== false &&
-							!matches.length &&
 							reviews.length === 1 &&
 							(student.paidForTerm ?? "current") === "current"
 						}
@@ -633,61 +737,156 @@ function AccountsField({
 
 function SalaryForm({
 	card,
+	draftId,
 	pending,
 	save,
-}: { card: Action<"staff_payment">; pending: boolean; save: Save }) {
+}: {
+	card: Action<"staff_payment">;
+	draftId: string;
+	pending: boolean;
+	save: Save;
+}) {
 	const trpc = useTRPC();
+	const client = useQueryClient();
 	const existingSalary = card.salaryMode === "existing";
 	const oneOffSalary = card.salaryMode === "one_off";
 	const [staffId, setStaffId] = useState(() => initialId(card.matches));
 	const [chargeId, setChargeId] = useState("");
 	const [streamId, setStreamId] = useState("");
 	const [amount, setAmount] = useState(String(card.amount));
+	const [status, setStatus] = useState(card.salaryStatus ?? "paid");
+	const paid = status === "paid";
 	const [details, setDetails] = useState({
 		method: card.method ?? ("Cash" as const),
 		date: card.date ?? "",
 		reference: card.reference ?? "",
 	});
+	const createStaff = useMutation(
+		trpc.assistant.createStaffForSalaryDraft.mutationOptions({
+			retry: false,
+			onSuccess: ({ created, matches }) => {
+				if (created) setStaffId(matches[0]?.id ?? "");
+				void client.invalidateQueries({
+					queryKey: trpc.staff.getStaffList.queryKey(),
+				});
+			},
+		}),
+	);
+	const matches =
+		createStaff.data?.matches.map(({ title, ...staff }) => ({
+			...staff,
+			detail: title,
+		})) ?? card.matches;
 	const charges = useQuery(
 		trpc.assistant.salaryOptions.queryOptions(
-			{ staffId, currentTermOnly: existingSalary || undefined },
+			{ staffId, currentTermOnly: true },
 			{ enabled: Boolean(staffId) && !oneOffSalary },
 		),
 	);
-	const recordOneOff = oneOffSalary || chargeId === "new";
+	const openCharges = charges.data ?? [];
+	const inferredOneOff =
+		!existingSalary && charges.isSuccess && !openCharges.length;
+	const recordOneOff = oneOffSalary || inferredOneOff || chargeId === "new";
 	const accounts = useQuery(
 		trpc.assistant.accountOptions.queryOptions(
 			{ action: "staff_payment" },
 			{ enabled: Boolean(staffId) && recordOneOff },
 		),
 	);
+	const parsedAmount = assistantMoney.safeParse(amount);
+	const onlyCharge = openCharges.length === 1 ? openCharges[0] : undefined;
+	const defaultChargeId =
+		paid &&
+		onlyCharge &&
+		(existingSalary || onlyCharge.outstanding === card.amount)
+			? onlyCharge.id
+			: "";
+	const selectedChargeId = chargeId || defaultChargeId;
+	const selectedCharge = openCharges.find(
+		(charge) => charge.id === selectedChargeId,
+	);
+	const expenseAccounts = accounts.data ?? [];
+	const salaryAccounts = expenseAccounts.filter(({ name }) =>
+		/^(salary|salaries|payroll|رواتب|الرواتب)$/iu.test(name.trim()),
+	);
+	const defaultExpenseAccount =
+		expenseAccounts.length === 1
+			? expenseAccounts[0]
+			: salaryAccounts.length === 1
+				? salaryAccounts[0]
+				: undefined;
+	const expenseAccountId = streamId || defaultExpenseAccount?.id || "";
+	const canSubmit =
+		!pending &&
+		staffId &&
+		parsedAmount.success &&
+		(recordOneOff
+			? expenseAccountId
+			: paid &&
+				selectedCharge &&
+				parsedAmount.data <= selectedCharge.outstanding);
 	return (
 		<form
-			className="grid gap-3"
+			className="grid min-w-0 gap-3"
 			onSubmit={(event) => {
 				event.preventDefault();
+				if (!canSubmit) return;
 				save({
 					action: "staff_payment",
 					staffId,
-					chargeId: recordOneOff ? undefined : chargeId,
-					streamId: recordOneOff ? streamId : undefined,
+					chargeId: recordOneOff ? undefined : selectedChargeId,
+					streamId: recordOneOff ? expenseAccountId : undefined,
 					amount,
-					method: details.method,
-					date: details.date || undefined,
-					reference: details.reference.trim() || undefined,
+					salaryStatus: status,
+					...(paid && {
+						method: details.method,
+						date: details.date || undefined,
+						reference: details.reference.trim() || undefined,
+					}),
 				});
 			}}
 		>
-			<PersonPicker
-				label="Staff member"
-				matches={card.matches}
-				value={staffId}
-				onChange={(id) => {
-					setStaffId(id);
-					setChargeId("");
-				}}
-			/>
-			{staffId && !oneOffSalary && (
+			{matches.length ? (
+				<PersonCards
+					label="Staff member"
+					fallback="Staff record"
+					matches={matches}
+					value={staffId}
+					onChange={(id) => {
+						setStaffId(id);
+						setChargeId("");
+					}}
+				/>
+			) : (
+				<div className="grid gap-2">
+					<p className="text-sm">
+						No staff record found for{" "}
+						<bdi className="font-medium">{card.name}</bdi>.
+					</p>
+					<Button
+						type="button"
+						variant="outline"
+						className="min-h-11 justify-self-start"
+						disabled={pending || createStaff.isPending}
+						onClick={() => createStaff.mutate({ draftId })}
+					>
+						{createStaff.isPending
+							? "Creating staff member…"
+							: "Create staff member"}
+					</Button>
+					{createStaff.error && (
+						<p role="alert" className="text-sm text-destructive">
+							{createStaff.error.message}
+						</p>
+					)}
+				</div>
+			)}
+			{createStaff.data?.created && (
+				<output className="text-sm">
+					Staff member created. Review the salary below.
+				</output>
+			)}
+			{staffId && !oneOffSalary && !inferredOneOff && (
 				<Field
 					label={
 						existingSalary ? "Current-term salary to pay" : "Salary to pay"
@@ -695,14 +894,18 @@ function SalaryForm({
 				>
 					<select
 						className={selector}
-						value={chargeId}
+						value={selectedChargeId}
 						onChange={(event) => setChargeId(event.target.value)}
 						required
 					>
 						<option value="">
-							{charges.isPending ? "Loading salaries…" : "Choose a salary"}
+							{charges.isPending
+								? "Loading salaries…"
+								: openCharges.length
+									? "Choose a salary"
+									: "No open current-term salary"}
 						</option>
-						{(charges.data ?? []).map((charge) => (
+						{openCharges.map((charge) => (
 							<option key={charge.id} value={charge.id}>
 								{charge.title} · {charge.account} ·{" "}
 								{formatter.format(charge.outstanding)}
@@ -717,21 +920,49 @@ function SalaryForm({
 			{staffId && recordOneOff && (
 				<AccountsField
 					label="Expense account"
-					accounts={accounts.data ?? []}
-					value={streamId}
+					accounts={expenseAccounts}
+					value={expenseAccountId}
 					onChange={setStreamId}
 				/>
 			)}
+			{charges.error && (
+				<p role="alert" className="text-sm text-destructive">
+					{charges.error.message}
+				</p>
+			)}
+			{accounts.error && (
+				<p role="alert" className="text-sm text-destructive">
+					{accounts.error.message}
+				</p>
+			)}
 			<AmountField value={amount} onChange={setAmount} />
-			<PaymentFields {...details} onChange={setDetails} />
+			<Field label="Salary status">
+				<select
+					className={selector}
+					value={status}
+					onChange={(event) =>
+						setStatus(event.target.value === "unpaid" ? "unpaid" : "paid")
+					}
+				>
+					<option value="paid">Paid</option>
+					<option value="unpaid">Unpaid</option>
+				</select>
+			</Field>
+			{paid ? (
+				<PaymentFields {...details} onChange={setDetails} />
+			) : (
+				<p className="text-sm text-muted-foreground">
+					{selectedCharge
+						? "This salary is already owed. Choose Paid to record a payout."
+						: "Records a salary payable in the current term. A payout can be recorded later."}
+				</p>
+			)}
 			<Button
 				type="submit"
-				className="justify-self-start"
-				disabled={pending || !staffId || (recordOneOff ? !streamId : !chargeId)}
+				className="min-h-11 justify-self-start"
+				disabled={!canSubmit}
 			>
-				{recordOneOff
-					? "Record one-off salary and payment"
-					: "Record salary payment"}
+				{paid ? "Approve salary payment" : "Approve unpaid salary"}
 			</Button>
 		</form>
 	);
@@ -796,12 +1027,14 @@ export function AssistantAccountActionForm({
 	card,
 	draftId,
 	status,
+	result,
 	expiresAt,
 	busy,
 }: {
 	card: AssistantAccountAction;
 	draftId?: string;
 	status?: string;
+	result?: unknown;
 	expiresAt?: string;
 	busy: boolean;
 }) {
@@ -869,8 +1102,21 @@ export function AssistantAccountActionForm({
 			</div>
 		);
 	}
-	if (status === "completed" || mutation.isSuccess)
-		return <output className="text-sm">Recorded in School Clerk.</output>;
+	if (status === "completed" || mutation.isSuccess) {
+		const saved = mutation.data ?? result;
+		const receipt =
+			saved && typeof saved === "object" && "message" in saved ? saved : null;
+		return (
+			<output className="text-sm">
+				{typeof receipt?.message === "string"
+					? receipt.message
+					: "Recorded in School Clerk"}
+				{receipt && "amount" in receipt && typeof receipt.amount === "number"
+					? ` · ${formatter.format(receipt.amount)}`
+					: null}
+			</output>
+		);
+	}
 	if (
 		!draftId ||
 		(status && status !== "pending") ||
@@ -892,6 +1138,7 @@ export function AssistantAccountActionForm({
 			{card.action === "staff_payment" && (
 				<SalaryForm
 					card={card}
+					draftId={draftId}
 					pending={busy || mutation.isPending}
 					save={save}
 				/>

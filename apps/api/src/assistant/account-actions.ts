@@ -14,6 +14,7 @@ import {
 	createFinanceChargeInTransaction,
 	recordFinancePaymentInTransaction,
 	requireFinanceReadAccess,
+	requireFinanceWriteAccess,
 	transferFinanceFundsInTransaction,
 } from "../db/queries/finance";
 import { recordStudentPaymentReceivedActivity } from "../db/queries/finance-activity";
@@ -91,6 +92,99 @@ export async function accountOptions(
 	});
 }
 
+export async function createStaffForSalaryDraft(
+	ctx: TRPCContext,
+	draftId: string,
+) {
+	const actor = await resolveAssistantActor(ctx);
+	const toolName = moneyDraftToolNames.staff_payment;
+	if (!actor.availableTools.includes(toolName))
+		throw new TRPCError({ code: "FORBIDDEN" });
+	requireFinanceWriteAccess(ctx);
+	const owned = {
+		id: draftId,
+		schoolProfileId: actor.schoolId,
+		userId: actor.userId,
+		toolName,
+	};
+	const draft = await ctx.db.assistantActionProposal.findFirst({
+		where: owned,
+		select: { conversationId: true },
+	});
+	if (
+		!draft ||
+		!(await hasAssistantConversationAccess(ctx.db, actor, draft.conversationId))
+	)
+		throw new TRPCError({ code: "NOT_FOUND" });
+	return ctx.db.$transaction(async (tx) => {
+		await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "AssistantActionProposal"
+			WHERE "id" = ${draftId} AND "schoolProfileId" = ${actor.schoolId}
+				AND "userId" = ${actor.userId} FOR UPDATE`);
+		const proposal = await tx.assistantActionProposal.findFirst({
+			where: owned,
+		});
+		const fresh = await resolveAssistantActor(ctx, false, tx);
+		if (
+			fresh.schoolId !== actor.schoolId ||
+			fresh.userId !== actor.userId ||
+			!fresh.availableTools.includes(toolName)
+		)
+			throw new TRPCError({ code: "FORBIDDEN" });
+		if (!proposal) throw new TRPCError({ code: "NOT_FOUND" });
+		if (
+			proposal.status !== "pending" ||
+			proposal.expiresAt <= new Date() ||
+			proposal.sessionId !== fresh.sessionId ||
+			proposal.termId !== fresh.termId ||
+			!fresh.sessionId ||
+			!fresh.termId
+		)
+			throw new TRPCError({
+				code: "CONFLICT",
+				message: "This salary draft is closed. Ask for a new review.",
+			});
+		const card = accountActionCard.parse(proposal.payload);
+		if (card.action !== "staff_payment" || card.matches.length)
+			throw new TRPCError({
+				code: "BAD_REQUEST",
+				message: "Choose a matching staff member from the salary draft.",
+			});
+
+		const name = card.name.replace(/\s+/g, " ");
+		await tx.$executeRaw(
+			Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${`assistant-staff:${actor.schoolId}:${name.toLowerCase()}`}, 0))`,
+		);
+		const select = { id: true, name: true, title: true } as const;
+		const matches = await tx.staffProfile.findMany({
+			where: {
+				schoolProfileId: actor.schoolId,
+				deletedAt: null,
+				name: { equals: name, mode: "insensitive" },
+			},
+			select,
+			orderBy: { id: "asc" },
+			take: 8,
+		});
+		if (matches.length) return { created: false, matches };
+
+		const staff = await tx.staffProfile.create({
+			data: {
+				schoolProfileId: actor.schoolId,
+				name,
+				inviteStatus: "NOT_SENT",
+				termProfiles: {
+					create: {
+						schoolSessionId: fresh.sessionId,
+						sessionTermId: fresh.termId,
+					},
+				},
+			},
+			select,
+		});
+		return { created: true, matches: [staff] };
+	});
+}
+
 const cents = (amount: number) => Math.round(amount * 100);
 
 export async function completeAccountAction(
@@ -153,6 +247,8 @@ export async function completeAccountAction(
 				message: string;
 				amount: number;
 				paymentIds?: string[];
+				salaryChargeId?: string;
+				salaryStatus?: "paid" | "unpaid";
 				transferId?: string;
 			};
 			if (selection.action === "transfer") {
@@ -282,6 +378,13 @@ export async function completeAccountAction(
 				} else {
 					if (card.action !== selection.action)
 						throw new TRPCError({ code: "BAD_REQUEST" });
+					const status = selection.salaryStatus ?? card.salaryStatus ?? "paid";
+					if (status === "unpaid" && selection.chargeId)
+						throw new TRPCError({
+							code: "BAD_REQUEST",
+							message:
+								"This salary is already owed. Choose Paid to record a payout.",
+						});
 					if (
 						(card.salaryMode === "existing" && !selection.chargeId) ||
 						(card.salaryMode === "one_off" && selection.chargeId)
@@ -354,15 +457,22 @@ export async function completeAccountAction(
 						});
 						chargeId = charge.id;
 					}
-					const payment = await recordFinancePaymentInTransaction(ctx, tx, {
-						...paymentDetails,
-						chargeId,
-						amount: selection.amount,
-					});
+					const payment =
+						status === "paid"
+							? await recordFinancePaymentInTransaction(ctx, tx, {
+									...paymentDetails,
+									chargeId,
+									amount: selection.amount,
+								})
+							: undefined;
 					result = {
-						message: "Salary payment recorded",
+						message: payment
+							? "Salary payment recorded"
+							: "Unpaid salary recorded",
 						amount: selection.amount,
-						paymentIds: [payment.paymentId],
+						salaryChargeId: chargeId,
+						salaryStatus: status,
+						...(payment && { paymentIds: [payment.paymentId] }),
 					};
 				}
 			}

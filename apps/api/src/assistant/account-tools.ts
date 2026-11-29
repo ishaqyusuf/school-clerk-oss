@@ -446,7 +446,10 @@ export function buildAccountTools(
 		return lookup;
 	}
 	const canEnroll = actor.availableTools.includes("prepareStudentRegistration");
-	async function prepareCollection(input: z.infer<typeof studentPaymentDraft>) {
+	async function prepareCollection(
+		input: z.infer<typeof studentPaymentDraft>,
+		classroomId?: string,
+	) {
 		const currentTermId = actor.termId;
 		if (!currentTermId)
 			throw new Error("Select an academic term before drafting a payment.");
@@ -456,7 +459,11 @@ export function buildAccountTools(
 		if (requiresPrevious)
 			previousTermId ??= resolvePreviousTermId(currentTermId);
 		const [matches, previousId] = await Promise.all([
-			Promise.all(input.students.map(({ name }) => findStudents(name))),
+			Promise.all(
+				input.students.map(({ name, fee }) =>
+					findStudents(name, studentFeeLabel(fee ?? "") !== "admission form"),
+				),
+			),
 			requiresPrevious ? previousTermId : undefined,
 		]);
 		const { students: requested, transferTotal, ...paymentDetails } = input;
@@ -486,6 +493,7 @@ export function buildAccountTools(
 				{
 					action: "register_student",
 					name: first.name,
+					classroomId,
 					admissionType: "NEW_ADMISSION",
 					fees: requested.map((line) => ({
 						name: line.fee || "Tuition",
@@ -506,7 +514,14 @@ export function buildAccountTools(
 			return { ...student, paidForTerm, paidForTermId: termIds[paidForTerm] };
 		});
 		return draft(
-			{ action: "student_payment", ...input, students, matches, canEnroll },
+			{
+				action: "student_payment",
+				...input,
+				students,
+				matches,
+				canEnroll,
+				classroomId,
+			},
 			"prepareStudentCollection",
 		);
 	}
@@ -554,7 +569,7 @@ export function buildAccountTools(
 		}),
 		prepareStaffSalary: tool({
 			description:
-				"Open an editable salary payment review for one existing staff member. When asked for several payouts, call once per staff member. For an existing current-term salary set salaryMode to existing. To create and pay a new one-off salary set salaryMode to one_off. If the user did not specify, let them choose in the review. Only prepares a draft.",
+				"Find one staff member and open a salary review. For several salaries, call once per person. Pass salaryStatus unpaid only when explicitly described as unpaid or still owed. Paid, including an omitted status, means a paid entry after approval. Use salaryMode existing to settle an existing current-term salary, or one_off for a new salary. Otherwise the review can offer both. This tool only prepares a draft.",
 			inputSchema: salaryDraft,
 			execute: async (input) => {
 				await assertAccess("prepareStaffSalary");
@@ -574,6 +589,7 @@ export function buildAccountTools(
 					{
 						action: "staff_payment",
 						...input,
+						salaryStatus: input.salaryStatus ?? "paid",
 						matches: staff.map((row) => ({
 							id: row.id,
 							name: row.name,
@@ -609,19 +625,27 @@ export function buildAccountTools(
 				if (input.fees.length) await assertAccess("prepareStudentCollection");
 				const [classroomId, matches] = await Promise.all([
 					exactClassroom(ctx, actor, input.classroom),
-					findStudents(input.name),
+					findStudents(
+						input.name,
+						!input.fees.some(
+							(fee) => studentFeeLabel(fee.name) === "admission form",
+						),
+					),
 				]);
 				if (matches.length && input.fees.length)
-					return prepareCollection({
-						students: input.fees.map(({ name, amount }) => ({
-							name: input.name,
-							fee: name,
-							amount,
-						})),
-						method: input.method,
-						date: input.date,
-						reference: input.reference,
-					});
+					return prepareCollection(
+						{
+							students: input.fees.map(({ name, amount }) => ({
+								name: input.name,
+								fee: name,
+								amount,
+							})),
+							method: input.method,
+							date: input.date,
+							reference: input.reference,
+						},
+						classroomId,
+					);
 				return draft(
 					{
 						action: "register_student",
