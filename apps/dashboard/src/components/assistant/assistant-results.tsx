@@ -1,13 +1,21 @@
 "use client";
 import { Button } from "@school-clerk/ui/button";
-import { CheckCircle2, Clock3 } from "lucide-react";
+import { CheckCircle2, Clock3, ReceiptText } from "lucide-react";
 import { AssistantAccountActionForm } from "./assistant-account-action";
 import { AssistantRecords } from "./assistant-records";
+import type {
+	AssistantProposalStatus,
+	AssistantReview,
+} from "./assistant-review-tray";
 import {
 	parseAccountActionCard,
 	assistantToolInfo,
 	assistantResultSchema,
 } from "@school-clerk/ai/contracts";
+const currency = new Intl.NumberFormat("en-NG", {
+	style: "currency",
+	currency: "NGN",
+});
 const label = (key: string) =>
 	key.replace(/([A-Z])/g, " $1").replace(/_/g, " ");
 export function ResultDetails({
@@ -63,17 +71,20 @@ export function AssistantResult({
 	busy,
 	onArtifact,
 	proposalStatuses,
+	reviewKey,
+	openReviewKey,
+	trayId,
+	onOpenReview,
 }: {
 	output: unknown;
-	proposalStatuses: {
-		id?: string;
-		status?: string;
-		result?: unknown;
-		expiresAt?: string | Date;
-	}[];
+	proposalStatuses: AssistantProposalStatus[];
 	onDecide: (id: string, approve: boolean) => void;
 	busy: boolean;
 	onArtifact: (value: unknown) => void;
+	reviewKey: string;
+	openReviewKey?: string;
+	trayId: string;
+	onOpenReview: (review: AssistantReview, trigger: HTMLButtonElement) => void;
 }) {
 	const parsed = assistantResultSchema.safeParse(output);
 	if (!parsed.success)
@@ -88,21 +99,82 @@ export function AssistantResult({
 	if (card && result.status === "success") {
 		const draftId =
 			typeof data?.draftId === "string" ? data.draftId : undefined;
-		const draft = proposalStatuses.find((item) => item.id === draftId);
+		const draft = draftId
+			? proposalStatuses.find((item) => item.id === draftId)
+			: undefined;
+		const title =
+			assistantToolInfo(result.toolId)?.title ?? label(result.toolId);
+		const expiresAt =
+			typeof data?.expiresAt === "string" ? data.expiresAt : undefined;
+		if (card.action !== "correct_student") {
+			const person =
+				card.action === "student_payment"
+					? [...new Set(card.students.map(({ name }) => name))]
+					: card.action === "transfer"
+						? [card.note].filter(Boolean)
+						: [card.name];
+			const amount =
+				card.action === "student_payment"
+					? (card.transferTotal ??
+						card.students.reduce((total, line) => total + line.amount, 0))
+					: card.action === "register_student"
+						? card.fees.reduce((total, line) => total + line.amount, 0)
+						: card.amount;
+			const recordedAmount = draft?.result;
+			const displayAmount =
+				recordedAmount &&
+				typeof recordedAmount === "object" &&
+				"amount" in recordedAmount &&
+				typeof recordedAmount.amount === "number"
+					? recordedAmount.amount
+					: amount;
+			const expanded = openReviewKey === reviewKey;
+			const recorded = draft?.status === "completed";
+			return (
+				<section className="my-2 flex min-w-0 flex-wrap items-center gap-2 rounded-lg border bg-card p-3">
+					<span className="flex size-9 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
+						<ReceiptText aria-hidden className="size-4" />
+					</span>
+					<div className="min-w-0 flex-1">
+						<h3 className="text-sm font-medium">{title}</h3>
+						<p className="break-words text-xs text-muted-foreground" dir="auto">
+							{[
+								person.length > 1 ? `${person.length} students` : person[0],
+								displayAmount > 0 ? currency.format(displayAmount) : null,
+							]
+								.filter(Boolean)
+								.join(" · ")}
+						</p>
+					</div>
+					<Button
+						type="button"
+						variant="outline"
+						size="sm"
+						className="min-h-11"
+						aria-expanded={expanded}
+						aria-controls={expanded ? trayId : undefined}
+						onClick={(event) =>
+							onOpenReview(
+								{ key: reviewKey, title, card, draftId, expiresAt },
+								event.currentTarget,
+							)
+						}
+					>
+						{recorded ? "View receipt" : "Open review"}
+					</Button>
+				</section>
+			);
+		}
 		return (
 			<section className="my-2 grid min-w-0 gap-3 rounded-lg border bg-card p-4">
-				<h3 className="text-sm font-medium">
-					{assistantToolInfo(result.toolId)?.title}
-				</h3>
+				<h3 className="text-sm font-medium">{title}</h3>
 				<AssistantAccountActionForm
 					busy={busy}
 					card={card}
 					draftId={draftId}
 					status={draft?.status}
 					result={draft?.result}
-					expiresAt={
-						typeof data?.expiresAt === "string" ? data.expiresAt : undefined
-					}
+					expiresAt={expiresAt}
 				/>
 			</section>
 		);

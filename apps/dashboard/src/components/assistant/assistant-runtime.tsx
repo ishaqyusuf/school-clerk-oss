@@ -2,10 +2,11 @@
 import { useStudentParams } from "@/hooks/use-student-params";
 import { useQuickAssistantStore } from "@/store/quick-assistant";
 import { createPortal } from "react-dom";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@school-clerk/ui/button";
+import { cn } from "@school-clerk/ui/cn";
 import { Input } from "@school-clerk/ui/input";
 import { Textarea } from "@school-clerk/ui/textarea";
 import {
@@ -36,6 +37,11 @@ import { AssistantExports } from "./assistant-exports";
 import { AssistantSettings } from "./assistant-settings";
 import { AssistantAttachments } from "./assistant-attachments";
 import { AssistantAnswer } from "./assistant-answer";
+import {
+	type AssistantReview,
+	AssistantReviewTray,
+} from "./assistant-review-tray";
+
 export function AssistantRuntime() {
 	const c = useAssistantController();
 	const { state } = c;
@@ -54,6 +60,41 @@ export function AssistantRuntime() {
 	const [receiptsOpen, setReceiptsOpen] = useState(false);
 	const [savedOpen, setSavedOpen] = useState(false);
 	const [feedback, setFeedback] = useState<string | null>(null);
+	const trayId = useId();
+	const trigger = useRef<HTMLButtonElement>(null);
+	const reviewScope = JSON.stringify([state.scope, state.conversationId]);
+	const [tray, setTray] = useState<{
+		scope: string;
+		openKey?: string;
+		reviews: AssistantReview[];
+	}>();
+	const currentTray =
+		tray?.scope === reviewScope && !c.bootstrap.isError && !c.detail.isError
+			? tray
+			: undefined;
+	const trayOpen = Boolean(currentTray?.openKey);
+	const dockReview = Boolean(state.target);
+	function openReview(review: AssistantReview, button: HTMLButtonElement) {
+		trigger.current = button;
+		if (currentTray?.openKey === review.key)
+			document
+				.getElementById(`${trayId}-heading`)
+				?.focus({ preventScroll: true });
+		setTray((current) => {
+			const reviews = current?.scope === reviewScope ? current.reviews : [];
+			return {
+				scope: reviewScope,
+				openKey: review.key,
+				reviews: reviews.some(({ key }) => key === review.key)
+					? reviews.map((entry) => (entry.key === review.key ? review : entry))
+					: [...reviews, review],
+			};
+		});
+	}
+	const closeReview = useCallback(() => {
+		setTray((current) => current && { ...current, openKey: undefined });
+		trigger.current?.focus({ preventScroll: true });
+	}, []);
 	const list = useQuery(
 		c.trpc.assistant.list.queryOptions(
 			{ search, archived, cursor },
@@ -90,12 +131,18 @@ export function AssistantRuntime() {
 	}, [c.chat.messages, c.busy, state.opened, state.target]);
 	useEffect(() => {
 		const listener = (event: KeyboardEvent) => {
+			if (!state.target && !state.opened) return;
 			if (
 				event.key === "Escape" &&
 				!event.defaultPrevented &&
-				!document.querySelector('[data-state="open"][role="dialog"]') &&
-				!state.target
+				!document.querySelector('[data-state="open"][role="dialog"]')
 			) {
+				if (trayOpen) {
+					event.preventDefault();
+					closeReview();
+					return;
+				}
+				if (state.target) return;
 				state.minimize();
 				document
 					.querySelector<HTMLButtonElement>(
@@ -106,7 +153,7 @@ export function AssistantRuntime() {
 		};
 		document.addEventListener("keydown", listener);
 		return () => document.removeEventListener("keydown", listener);
-	}, [state.target, state.minimize]);
+	}, [state.target, state.opened, state.minimize, trayOpen, closeReview]);
 	useEffect(() => {
 		if (state.target && state.conversationId && !params.get("chat"))
 			window.history.replaceState(
@@ -194,8 +241,18 @@ export function AssistantRuntime() {
 		}
 	}
 	const content = (
-		<div className="flex h-full min-h-0 flex-col overflow-hidden bg-background text-foreground">
-			<div className="flex min-h-14 shrink-0 items-center justify-between gap-2 border-b px-3">
+		<div
+			className={cn(
+				"grid h-full min-h-0 grid-cols-[minmax(0,1fr)] overflow-hidden bg-background text-foreground",
+				trayOpen
+					? "grid-rows-[auto_minmax(0,1fr)_auto_auto]"
+					: "grid-rows-[auto_minmax(0,1fr)_auto]",
+				trayOpen &&
+					dockReview &&
+					"lg:grid-cols-[minmax(0,1fr)_minmax(21rem,25rem)] lg:grid-rows-[auto_minmax(0,1fr)_auto]",
+			)}
+		>
+			<div className="col-span-full row-start-1 flex min-h-14 items-center justify-between gap-2 border-b px-3">
 				<div className="flex items-center gap-2">
 					<Sparkles className="size-4" />
 					<span className="text-sm font-medium">School Assistant</span>
@@ -263,7 +320,7 @@ export function AssistantRuntime() {
 						sticky.current =
 							el.scrollHeight - el.scrollTop - el.clientHeight < 90;
 				}}
-				className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-5"
+				className="col-start-1 row-start-2 min-h-0 min-w-0 overflow-y-auto overscroll-contain px-4 py-5"
 			>
 				<div className="mx-auto w-full max-w-3xl space-y-5">
 					{c.bootstrap.isPending ? (
@@ -358,6 +415,14 @@ export function AssistantRuntime() {
 											onDecide={c.decide}
 											busy={c.busy}
 											proposalStatuses={c.proposals.data ?? []}
+											reviewKey={
+												"toolCallId" in part
+													? String(part.toolCallId)
+													: `${message.id}:${index}`
+											}
+											openReviewKey={currentTray?.openKey}
+											trayId={trayId}
+											onOpenReview={openReview}
 											onArtifact={(value) =>
 												openResult(
 													value,
@@ -429,12 +494,27 @@ export function AssistantRuntime() {
 					<div ref={end} />
 				</div>
 			</div>
+			{currentTray && (
+				<AssistantReviewTray
+					id={trayId}
+					openKey={currentTray.openKey}
+					reviews={currentTray.reviews}
+					proposals={c.proposals.data ?? []}
+					dockOnDesktop={dockReview}
+					busy={c.busy}
+					onClose={closeReview}
+				/>
+			)}
 			<form
 				onSubmit={(event) => {
 					event.preventDefault();
 					void c.send();
 				}}
-				className="shrink-0 border-t bg-background p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+				className={cn(
+					"col-start-1 min-w-0 border-t bg-background p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]",
+					trayOpen ? "row-start-4" : "row-start-3",
+					trayOpen && dockReview && "lg:row-start-3",
+				)}
 			>
 				<div className="mx-auto max-w-3xl">
 					<AssistantAttachments controller={c} />

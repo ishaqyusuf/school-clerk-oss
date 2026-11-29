@@ -118,7 +118,7 @@ function PaymentFields({
 	}) => void;
 }) {
 	return (
-		<div className="grid gap-2 sm:grid-cols-3">
+		<div className="grid gap-2 min-[420px]:grid-cols-2">
 			<Field label="Payment method">
 				<select
 					className={selector}
