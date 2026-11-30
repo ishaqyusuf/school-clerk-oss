@@ -4,6 +4,7 @@ import { Button } from "@school-clerk/ui/button";
 import { CheckCircle2, Clock3, ReceiptText } from "lucide-react";
 import { AssistantAccountActionForm } from "./assistant-account-action";
 import { AssistantAttendanceCard } from "./assistant-attendance-review";
+import { AssistantGuardianMessagesCard } from "./assistant-guardian-messages";
 import { AssistantOwingCard } from "./assistant-owing";
 import { AssistantRecords } from "./assistant-records";
 import type {
@@ -14,6 +15,7 @@ import {
 	parseAccountActionCard,
 	parseOutstandingFees,
 	parseAttendanceDraftCard,
+	parseGuardianMessagesCard,
 	assistantToolInfo,
 	assistantResultSchema,
 } from "@school-clerk/ai/contracts";
@@ -143,6 +145,38 @@ export function AssistantResult({
 							key: reviewKey,
 							title: "Record attendance",
 							attendance,
+							draftId,
+							expiresAt:
+								typeof data?.expiresAt === "string" ? data.expiresAt : undefined,
+						},
+						trigger,
+					)
+				}
+			/>
+		);
+	}
+	const guardianMessages =
+		result.status === "success" && result.toolId === "prepareGuardianMessages"
+			? parseGuardianMessagesCard(data?.guardianMessages)
+			: null;
+	if (guardianMessages) {
+		const draftId = typeof data?.draftId === "string" ? data.draftId : undefined;
+		const draft = draftId
+			? proposalStatuses.find((item) => item.id === draftId)
+			: undefined;
+		return (
+			<AssistantGuardianMessagesCard
+				card={guardianMessages}
+				status={draft?.status}
+				result={draft?.result}
+				expanded={openReviewKey === reviewKey}
+				trayId={trayId}
+				onOpen={(trigger) =>
+					onOpenReview(
+						{
+							key: reviewKey,
+							title: "Message guardians",
+							guardianMessages,
 							draftId,
 							expiresAt:
 								typeof data?.expiresAt === "string" ? data.expiresAt : undefined,
