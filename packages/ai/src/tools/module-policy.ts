@@ -13,6 +13,7 @@ const toolPolicies = {
   prepareStudentRegistration: { capability: "students.enrollment", modules: ["STUDENT_MANAGEMENT", "ACADEMIC_PROGRAMS"] },
   prepareStudentCorrection: { capability: "students.enrollment", modules: ["STUDENT_MANAGEMENT"] },
   readSchoolCollections: { capability: "finance.read", modules: ["BILLING_FINANCE"] },
+  readOutstandingFees: { capability: "finance.read", modules: ["STUDENT_MANAGEMENT", "BILLING_FINANCE"] },
   preparePaymentCorrection: { capability: "finance.write", modules: ["BILLING_FINANCE"] },
   searchStudents: { capability: "students.read", modules: ["STUDENT_MANAGEMENT", "ACADEMIC_PROGRAMS"],
 	},

@@ -1,19 +1,25 @@
 "use client";
 
-import type { AssistantAccountAction } from "@school-clerk/ai/contracts";
+import type {
+	AssistantAccountAction,
+	OutstandingFeesResult,
+} from "@school-clerk/ai/contracts";
 import { Button } from "@school-clerk/ui/button";
 import { cn } from "@school-clerk/ui/cn";
 import { X } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { AssistantAccountActionForm } from "./assistant-account-action";
+import { AssistantOwingList, type OwingStudent } from "./assistant-owing";
 
-export type AssistantReview = {
-	key: string;
-	title: string;
-	card: AssistantAccountAction;
-	draftId?: string;
-	expiresAt?: string;
-};
+export type AssistantReview =
+	| {
+			key: string;
+			title: string;
+			card: AssistantAccountAction;
+			draftId?: string;
+			expiresAt?: string;
+	  }
+	| { key: string; title: string; owing: OutstandingFeesResult };
 
 export type AssistantProposalStatus = {
 	id?: string;
@@ -30,6 +36,7 @@ export function AssistantReviewTray({
 	dockOnDesktop,
 	busy,
 	onClose,
+	onReceive,
 }: {
 	id: string;
 	openKey?: string;
@@ -38,6 +45,7 @@ export function AssistantReviewTray({
 	dockOnDesktop: boolean;
 	busy: boolean;
 	onClose: () => void;
+	onReceive: (student: OwingStudent) => void;
 }) {
 	const heading = useRef<HTMLHeadingElement>(null);
 	const body = useRef<HTMLDivElement>(null);
@@ -82,7 +90,20 @@ export function AssistantReviewTray({
 				ref={body}
 				className="min-h-0 overflow-y-auto overscroll-contain p-3 sm:p-4"
 			>
-				{reviews.map(({ key, title, card, draftId, expiresAt }) => {
+				{reviews.map((review) => {
+					const { key, title } = review;
+					if ("owing" in review)
+						return (
+							<section key={key} hidden={key !== openKey} className="min-w-0">
+								<h3 className="mb-3 text-sm font-medium">{title}</h3>
+								<AssistantOwingList
+									data={review.owing}
+									busy={busy}
+									onReceive={onReceive}
+								/>
+							</section>
+						);
+					const { card, draftId, expiresAt } = review;
 					const proposal = draftId
 						? proposals.find((item) => item.id === draftId)
 						: undefined;

@@ -34,7 +34,7 @@ export const aiCapabilities = [
     module: "finance",
     roles: ["Admin", "Accountant"],
     isMutation: false,
-    toolNames: ["getStudentPaymentData"],
+    toolNames: ["getStudentPaymentData", "readOutstandingFees"],
   },
   {
     key: "finance.write",

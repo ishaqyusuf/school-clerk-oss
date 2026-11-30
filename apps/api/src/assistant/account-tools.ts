@@ -2,6 +2,7 @@ import {
 	parseAccountActionCard,
 	assistantToolInfo,
 	collectionsQuery,
+	outstandingFeesQuery,
 	correctionDraft,
 	moneyDraftToolNames,
 	paymentCorrectionDraft,
@@ -24,6 +25,7 @@ import type { TRPCContext } from "../trpc/init";
 import type { AssistantActor } from "./actor";
 import { findCorrectablePayments } from "./payment-corrections";
 import { readPaymentEvidence } from "./payment-evidence";
+import { readOutstandingFees } from "./outstanding-fees";
 
 const matchLimit = 8;
 
@@ -701,6 +703,18 @@ export function buildAccountTools(
 				return output(
 					"readSchoolCollections",
 					await readCollections(ctx, actor, input),
+				);
+			},
+		}),
+		readOutstandingFees: tool({
+			description:
+				"List students who still owe fees, with each student's outstanding amount, class totals and an overall total computed from the fee ledger. Filter by term (current by default, previous, named with termName, or all), by classroom name, and by fee name such as Tuition or a fee type. Use this for who owes, defaulters or debtors. Only the largest balances are listed; totals cover every match.",
+			inputSchema: outstandingFeesQuery,
+			execute: async (input) => {
+				await assertAccess("readOutstandingFees");
+				return output(
+					"readOutstandingFees",
+					await readOutstandingFees(ctx, actor, input),
 				);
 			},
 		}),

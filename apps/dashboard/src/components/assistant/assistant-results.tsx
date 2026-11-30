@@ -2,6 +2,7 @@
 import { Button } from "@school-clerk/ui/button";
 import { CheckCircle2, Clock3, ReceiptText } from "lucide-react";
 import { AssistantAccountActionForm } from "./assistant-account-action";
+import { AssistantOwingCard } from "./assistant-owing";
 import { AssistantRecords } from "./assistant-records";
 import type {
 	AssistantProposalStatus,
@@ -9,6 +10,7 @@ import type {
 } from "./assistant-review-tray";
 import {
 	parseAccountActionCard,
+	parseOutstandingFees,
 	assistantToolInfo,
 	assistantResultSchema,
 } from "@school-clerk/ai/contracts";
@@ -95,6 +97,24 @@ export function AssistantResult({
 		);
 	const result = parsed.data;
 	const data = result.data as Record<string, unknown> | null;
+	const owing =
+		result.status === "success" && result.toolId === "readOutstandingFees"
+			? parseOutstandingFees(data)
+			: null;
+	if (owing)
+		return (
+			<AssistantOwingCard
+				data={owing}
+				expanded={openReviewKey === reviewKey}
+				trayId={trayId}
+				onOpen={(trigger) =>
+					onOpenReview(
+						{ key: reviewKey, title: "Who owes", owing },
+						trigger,
+					)
+				}
+			/>
+		);
 	const card = parseAccountActionCard(data?.card);
 	if (card && result.status === "success") {
 		const draftId =

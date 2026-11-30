@@ -37,6 +37,8 @@ import { AssistantExports } from "./assistant-exports";
 import { AssistantSettings } from "./assistant-settings";
 import { AssistantAttachments, type AssistantAttachmentActions } from "./assistant-attachments";
 import { AssistantAnswer } from "./assistant-answer";
+import { owingPaymentPrompt } from "./assistant-owing";
+import { mergeAssistantRecords } from "@school-clerk/ai/contracts";
 import {
 	type AssistantReview,
 	AssistantReviewTray,
@@ -504,6 +506,19 @@ export function AssistantRuntime() {
 					dockOnDesktop={dockReview}
 					busy={c.busy}
 					onClose={closeReview}
+					onReceive={(student) => {
+						const draft = owingPaymentPrompt(student);
+						state.set({
+							draft,
+							records: mergeAssistantRecords(state.records, [
+								{ kind: "student", id: student.studentId, label: student.name },
+							]),
+						});
+						requestAnimationFrame(() => {
+							composer.current?.focus({ preventScroll: true });
+							composer.current?.setSelectionRange(draft.length, draft.length);
+						});
+					}}
 				/>
 			)}
 			<form

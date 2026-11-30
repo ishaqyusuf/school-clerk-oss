@@ -54,3 +54,5 @@ export function mergeAssistantRecords(
 export { assistantToolInfo, assistantToolCatalog } from "./catalog";
 
 export * from "./account-actions";
+
+export * from "./outstanding-fees";
