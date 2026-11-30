@@ -895,19 +895,6 @@ function ImportBatch({
 	const [confirming, setConfirming] = useState(false);
 	const [pending, setPending] = useState(false);
 	const [error, setError] = useState<string>();
-	const [expired, setExpired] = useState(batch.expires <= Date.now());
-	useEffect(() => {
-		const remaining = batch.expires - Date.now();
-		setExpired(remaining <= 0);
-		if (remaining <= 0) return;
-		const timer = setTimeout(() => setExpired(true), remaining);
-		return () => clearTimeout(timer);
-	}, [batch.expires]);
-	if (expired) return null;
-	const until = new Date(batch.expires).toLocaleTimeString([], {
-		hour: "numeric",
-		minute: "2-digit",
-	});
 	return (
 		<section
 			aria-label="Imported batch"
@@ -916,7 +903,7 @@ function ImportBatch({
 			<p className="min-w-0">
 				{confirming
 					? `Reverse all ${batch.rows} rows (${ngn.format(batch.amount)})? Every payment and charge from this batch is reversed together, or none are.`
-					: `${batch.rows} rows imported · ${ngn.format(batch.amount)}. You can undo the whole batch until ${until}.`}
+					: `${batch.rows} rows imported · ${ngn.format(batch.amount)}. You can undo the whole batch until this term's ledger is closed.`}
 				{error && (
 					<span role="alert" className="block text-destructive">
 						{error}

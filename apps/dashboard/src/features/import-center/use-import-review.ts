@@ -85,7 +85,7 @@ export function useImportReview(
 			reason?: string;
 			jobId: string;
 			failed?: boolean;
-			undo?: { id: string; expires: number };
+			undo?: { id: string };
 		}
 	>();
 	const finishedJobs = queryJobs
@@ -120,8 +120,8 @@ export function useImportReview(
 				jobId,
 				failed,
 				undo:
-					result?.undoExpiresAt && complete.has(job?.status ?? "")
-						? { id: result.id, expires: result.undoExpiresAt }
+					result?.undoable && complete.has(job?.status ?? "")
+						? { id: result.id }
 						: undefined,
 				reason:
 					result?.reason ??
@@ -138,10 +138,8 @@ export function useImportReview(
 		const job = queryJobs[index]?.data;
 		if (!job || !complete.has(job.status)) return [];
 		const imported = job.rows.filter((row) => row.status === "IMPORTED");
-		const expiries = imported.flatMap((row) =>
-			row.undoExpiresAt ? [row.undoExpiresAt] : [],
-		);
-		if (!imported.length || expiries.length !== imported.length) return [];
+		// Offer a batch undo only when every imported row can still be reversed.
+		if (!imported.length || !imported.every((row) => row.undoable)) return [];
 		return [
 			{
 				jobId,
@@ -151,7 +149,6 @@ export function useImportReview(
 						sum + Number((row.payload as { amount?: number }).amount ?? 0),
 					0,
 				),
-				expires: Math.min(...expiries),
 			},
 		];
 	});

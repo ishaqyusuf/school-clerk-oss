@@ -1034,7 +1034,8 @@ type PaymentImportJobRead = {
 		paymentId: string | null;
 		allocationId: string | null;
 		ledgerEntryId: string | null;
-		undoExpiresAt: number | null;
+		/** The creator can still reverse this row (its term ledger is open). */
+		undoable: boolean;
 		counterpartyId: string | null;
 		streamId: string | null;
 		itemId: string | null;
@@ -1045,6 +1046,7 @@ type PaymentImportJobRead = {
 function serializePaymentImportJob(
 	job: PaymentImportJobRecord,
 	rows: PaymentImportJobRowRecord[],
+	ledgerOpen = false,
 ): PaymentImportJobRead {
 	return {
 		id: job.id,
@@ -1074,12 +1076,12 @@ function serializePaymentImportJob(
 			paymentId: row.paymentId ?? null,
 			allocationId: row.allocationId ?? null,
 			ledgerEntryId: row.ledgerEntryId ?? null,
-			undoExpiresAt:
-				row.status === "IMPORTED" &&
-				(row.payload as PersistedPaymentImportRow).reviewLedger &&
-				row.completedAt
-					? row.completedAt.getTime() + undoWindowMs
-					: null,
+			undoable: Boolean(
+				ledgerOpen &&
+					row.status === "IMPORTED" &&
+					(row.payload as PersistedPaymentImportRow).reviewLedger &&
+					row.completedAt,
+			),
 			counterpartyId: row.counterpartyId ?? null,
 			streamId: row.streamId ?? null,
 			itemId: row.itemId ?? null,
@@ -1088,7 +1090,6 @@ function serializePaymentImportJob(
 	};
 }
 
-const undoWindowMs = 10 * 60 * 1_000;
 const workerRecheckMs = 30_000;
 const workerProgressMs = 1_500;
 
@@ -1225,14 +1226,12 @@ async function undoImportedRowInTransaction(
 ) {
 	const { row, schoolProfileId, userId } = input;
 	const payload = row.payload as PersistedPaymentImportRow | undefined;
-	if (
-		!row.completedAt ||
-		!payload?.reviewLedger ||
-		Date.now() - row.completedAt.getTime() > undoWindowMs
-	)
+	// Imports stay reversible while the collection term ledger is open; the
+	// caller has already checked the ledger inside this transaction.
+	if (!row.completedAt || !payload?.reviewLedger)
 		throw new TRPCError({
 			code: "CONFLICT",
-			message: `The undo window for row ${row.lineNumber} has closed.`,
+			message: `Row ${row.lineNumber} was not imported through a reviewed ledger and cannot be undone here.`,
 		});
 	if (row.paymentId) {
 		await tx.$queryRaw`SELECT "id" FROM "FinancePayment" WHERE "id"=${row.paymentId} AND "schoolProfileId"=${schoolProfileId} FOR UPDATE`;
@@ -1301,7 +1300,7 @@ export async function undoPaymentImportRow(
 		if (!row)
 			throw new TRPCError({
 				code: "CONFLICT",
-				message: "The undo window for this row has closed.",
+				message: "This row is no longer imported.",
 			});
 		await undoImportedRowInTransaction(ctx, tx, {
 			row,
@@ -1546,11 +1545,23 @@ export async function getPaymentImportJob(
 		});
 	}
 
-	const rows = await ctx.db.financePaymentImportJobRow.findMany({
-		where: { jobId: job.id, deletedAt: null },
-		orderBy: { lineNumber: "asc" },
-	});
-	return serializePaymentImportJob(job, rows);
+	const [rows, closedLedger] = await Promise.all([
+		ctx.db.financePaymentImportJobRow.findMany({
+			where: { jobId: job.id, deletedAt: null },
+			orderBy: { lineNumber: "asc" },
+		}),
+		ctx.db.financeTermLedgerClose.findFirst({
+			where: {
+				schoolProfileId,
+				sessionTermId: job.sessionTermId,
+				status: "CLOSED",
+				deletedAt: null,
+			},
+			select: { id: true },
+		}),
+	]);
+	const ownJob = job.createdByUserId === ctx.currentUser?.id;
+	return serializePaymentImportJob(job, rows, ownJob && !closedLedger);
 }
 
 async function executePaymentImportRow(

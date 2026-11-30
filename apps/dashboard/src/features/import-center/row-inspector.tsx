@@ -17,7 +17,6 @@ import { useQuery } from "@tanstack/react-query";
 import { Merge, MoreHorizontal } from "lucide-react";
 import {
 	cloneElement,
-	useEffect,
 	useId,
 	useState,
 	type ReactElement,
@@ -474,7 +473,6 @@ export function RowInspector({
 	const [confirmUndo, setConfirmUndo] = useState(false);
 	const [undoPending, setUndoPending] = useState(false);
 	const [undoError, setUndoError] = useState<string>();
-	const [undoExpired, setUndoExpired] = useState(false);
 	const decision = draft.decisions[row.id];
 	const verified = review.verified?.get(row.lineNumber);
 	const terms = review.context?.terms ?? [];
@@ -544,16 +542,6 @@ export function RowInspector({
 	const dependency = draft.rows.find((source) => source.id === row.dependency);
 	const receipt = review.receipts.get(row.id);
 	const undo = receipt?.undo;
-	const undoUntil = undo?.expires;
-	useEffect(() => {
-		setUndoExpired(!undoUntil || undoUntil <= Date.now());
-		if (!undoUntil || undoUntil <= Date.now()) return;
-		const timer = setTimeout(
-			() => setUndoExpired(true),
-			undoUntil - Date.now(),
-		);
-		return () => clearTimeout(timer);
-	}, [undoUntil]);
 	const duplicate =
 		verified?.row.duplicate ||
 		Boolean(
@@ -926,7 +914,7 @@ export function RowInspector({
 						Restore row
 					</Button>
 				)}
-				{receipt?.undo && !undoExpired && !confirmUndo && (
+				{receipt?.undo && !confirmUndo && (
 					<Button
 						type="button"
 						variant="outline"
@@ -936,7 +924,7 @@ export function RowInspector({
 					</Button>
 				)}
 			</div>
-			{receipt && undo && !undoExpired && confirmUndo && (
+			{receipt && undo && confirmUndo && (
 				<div className="grid gap-2 rounded-md border p-2 text-sm">
 					<p>
 						{row.payable

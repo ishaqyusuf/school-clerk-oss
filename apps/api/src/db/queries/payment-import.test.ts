@@ -338,6 +338,7 @@ describe("payment import jobs", () => {
 					})),
 			},
 			activity: { create: async () => ({ id: "activity-1" }) },
+			financeTermLedgerClose: { findFirst: async () => null },
 			$transaction: async (callback: any) => callback(db),
 		};
 
@@ -704,6 +705,7 @@ describe("payment import jobs", () => {
 				},
 			},
 			activity: { create: async () => ({ id: "activity-1" }) },
+			financeTermLedgerClose: { findFirst: async () => null },
 			$transaction: async (operations: Promise<unknown>[]) =>
 				Promise.all(operations),
 		};
@@ -784,14 +786,37 @@ describe("payment import batch undo", () => {
 		expect(job.importedRows).toBe(0);
 	});
 
-	test("rejects the whole batch when one row can no longer be undone", async () => {
-		const { db, job } = undoDb([
-			new Date(),
-			new Date(Date.now() - 60 * 60 * 1_000),
+	test("still undoes a batch hours later while the ledger is open", async () => {
+		const { db, job, rows } = undoDb([
+			new Date(Date.now() - 6 * 60 * 60 * 1_000),
+			new Date(Date.now() - 6 * 60 * 60 * 1_000),
 		]);
+		const result = await undoPaymentImportJob(baseContext(db), {
+			jobId: job.id,
+		});
+		expect(result.undoneRows).toBe(2);
+		expect(rows.every((row) => row.status === "SKIPPED")).toBe(true);
+	});
+
+	test("rejects the whole batch when one row cannot be undone", async () => {
+		const { db, job, rows } = undoDb([new Date(), new Date()]);
+		rows[1].payload = { amount: 5000 };
 		await expect(
 			undoPaymentImportJob(baseContext(db), { jobId: job.id }),
-		).rejects.toThrow("undo window for row 3");
+		).rejects.toThrow("Row 3");
+	});
+
+	test("refuses to undo once the term ledger is closed", async () => {
+		const { db, job } = undoDb([new Date()]);
+		const tx = await new Promise<any>((resolve) =>
+			db.$transaction(async (inner: any) => resolve(inner), {
+				isolationLevel: "Serializable",
+			}),
+		);
+		tx.financeTermLedgerClose = { findFirst: async () => ({ id: "closed" }) };
+		await expect(
+			undoPaymentImportJob(baseContext(db), { jobId: job.id }),
+		).rejects.toThrow("closed");
 	});
 });
 
