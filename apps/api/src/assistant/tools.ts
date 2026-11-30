@@ -321,6 +321,8 @@ export async function buildAssistantTools(
 			if (
 				!proposal ||
 				proposal.token !== input.token ||
+			if (proposal)
+				assertProposalInRoleScope(fresh, proposal.toolName, proposal.payload);
 				proposal.sessionId !== actor.sessionId ||
 				proposal.termId !== actor.termId
 			)
@@ -570,6 +572,8 @@ export async function buildAssistantTools(
 	return {
 		tools: { ...wrapped, ...buildAccountTools(ctx, actor, conversationId, runId, assertAccess, attachmentIds), ...buildAttendanceTools(ctx, actor, conversationId, runId, assertAccess) },
 		rawTools: tools, assertAccess, context, deps,
+	// Read-only note for requests outside the actor's role.
+	Object.assign(wrapped, buildRoleTools(actor));
 	};
 }
 export function proposalSummary(

@@ -25,6 +25,12 @@ export type SchoolAiToolContext = {
 	moduleAccess: ResolvedModuleAccess;
 	runId: string;
 	studentNameFormat?: StudentNameFormat;
+	/** Set for Teachers: the classes and subjects assigned for the active term. */
+	teacherScope?: AssistantTeacherScope | null;
+};
+export type AssistantTeacherScope = {
+	classroomDepartmentIds: string[];
+	departmentSubjectIds: string[];
 };
 
 export type SchoolAiToolConfirmationPayload = SchoolAiConfirmationPayload;

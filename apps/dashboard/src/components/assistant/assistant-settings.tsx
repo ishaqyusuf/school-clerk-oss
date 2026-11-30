@@ -34,7 +34,13 @@ const defaults: z.infer<typeof assistantSettingsSchema> = {
 	dailyTokenLimit: 1000000,
 	concurrentRunLimit: 1,
 	disabledCapabilities: [],
+	allowedRoles: ["Admin"],
 };
+const staffRoles = [
+	{ role: "Registrar", hint: "Enrollment and registration" },
+	{ role: "Accountant", hint: "Finance lookups and payment drafts" },
+	{ role: "Teacher", hint: "Their own classes' attendance and scores" },
+] as const;
 export function AssistantSettings({
 	open,
 	onOpenChange,
@@ -64,6 +70,9 @@ export function AssistantSettings({
 							disabledCapabilities: Array.isArray(config.disabledCapabilities)
 								? (config.disabledCapabilities as string[])
 								: [],
+							allowedRoles: Array.isArray(config.allowedRoles)
+								? (config.allowedRoles as typeof defaults.allowedRoles)
+								: ["Admin"],
 						}
 					: defaults,
 			);
@@ -105,6 +114,7 @@ export function AssistantSettings({
 								dailyTokenLimit: value.dailyTokenLimit,
 								concurrentRunLimit: value.concurrentRunLimit,
 								disabledCapabilities: value.disabledCapabilities,
+								allowedRoles: value.allowedRoles,
 							});
 							if (!parsed.success) {
 								setError(parsed.error.issues[0]?.message ?? "Check settings.");
@@ -186,6 +196,35 @@ export function AssistantSettings({
 								/>
 							</div>
 						))}
+						<fieldset className="space-y-3">
+							<legend className="mb-3 text-sm font-medium">Staff access</legend>
+							{staffRoles.map(({ role, hint }) => (
+								<div
+									key={role}
+									className="flex items-center justify-between gap-3"
+								>
+									<Label htmlFor={`assistant-role-${role}`}>
+										<span className="block">{role}s</span>
+										<span className="block text-xs font-normal text-muted-foreground">
+											{hint}
+										</span>
+									</Label>
+									<Switch
+										id={`assistant-role-${role}`}
+										checked={value.allowedRoles?.includes(role) ?? false}
+										onCheckedChange={(enabled) => {
+											const others = (value.allowedRoles ?? ["Admin"]).filter(
+												(item) => item !== role,
+											);
+											setValue({
+												...value,
+												allowedRoles: enabled ? [...others, role] : others,
+											});
+										}}
+									/>
+								</div>
+							))}
+						</fieldset>
 						<fieldset className="space-y-3">
 							<legend className="mb-3 text-sm font-medium">Capabilities</legend>
 							{settings.data?.capabilities.map((cap) => (

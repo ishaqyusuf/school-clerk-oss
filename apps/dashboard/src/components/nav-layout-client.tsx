@@ -15,6 +15,7 @@ import { TenantLink } from "@school-clerk/tenant-url/next";
 import { useLocalTenantHref, useTenantUrl,
 } from "@school-clerk/tenant-url/react";
 import { AssistantHost } from "./assistant/assistant-host";
+import { isAssistantReleasedRole } from "@school-clerk/ai/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef } from "react";
 import {
@@ -66,8 +67,9 @@ export function NavLayoutClient({
     }),
     [navigationRole, tenantModules, moduleQuery.data?.institutionType],
   );
+  // The server still decides each role's tools and the school's role grants.
   const canUseChat =
-		navigationRole === "Admin" &&
+		isAssistantReleasedRole(navigationRole) &&
     tenantModules.includes("AI_ASSISTANT");
   const onLogout = () => {
     window.location.href = tenantHref("/signout");

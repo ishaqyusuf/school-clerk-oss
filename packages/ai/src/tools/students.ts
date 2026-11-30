@@ -109,6 +109,20 @@ export function createStudentTools(
 					const students = await prisma.students.findMany({
 						where: {
 							schoolProfileId: ctx.schoolId,
+							// Teachers only find students enrolled in their assigned classes.
+							...(ctx.teacherScope
+								? {
+										termForms: {
+											some: {
+												sessionTermId: ctx.termId,
+												deletedAt: null,
+												classroomDepartmentId: {
+													in: ctx.teacherScope.classroomDepartmentIds,
+												},
+											},
+										},
+									}
+								: {}),
 							OR: [
 								{ name: { contains: query, mode: "insensitive" } },
 								{ surname: { contains: query, mode: "insensitive" } },

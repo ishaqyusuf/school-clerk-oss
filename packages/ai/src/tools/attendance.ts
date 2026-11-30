@@ -39,7 +39,24 @@ export function createAttendanceTools(
 
 				try {
 					const student = await prisma.students.findFirst({
-						where: { id: studentId, schoolProfileId: ctx.schoolId },
+						where: {
+							id: studentId,
+							schoolProfileId: ctx.schoolId,
+							// Teachers only read attendance for students in their classes.
+							...(ctx.teacherScope
+								? {
+										termForms: {
+											some: {
+												sessionTermId: ctx.termId,
+												deletedAt: null,
+												classroomDepartmentId: {
+													in: ctx.teacherScope.classroomDepartmentIds,
+												},
+											},
+										},
+									}
+								: {}),
+						},
 						select: {
 							id: true,
 							name: true,
@@ -74,6 +91,19 @@ export function createAttendanceTools(
 						},
 					});
 
+					if (!student && ctx.teacherScope) {
+						const output = {
+							blocked: true,
+							toolName: "getStudentAttendanceHistory",
+							message: "This student is not in a class assigned to you.",
+						};
+						await finishAssistantToolExecution({
+							toolExecutionId: guarded.executionId,
+							status: "blocked",
+							output,
+						});
+						return output;
+					}
 					const termForm = student?.termForms[0];
 					const output = {
 						studentId,

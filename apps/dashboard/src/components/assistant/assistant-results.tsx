@@ -1,4 +1,5 @@
 "use client";
+import { AssistantRoleNotice, parseRoleNotice } from "./assistant-role-guide";
 import { Button } from "@school-clerk/ui/button";
 import { CheckCircle2, Clock3, ReceiptText } from "lucide-react";
 import { AssistantAccountActionForm } from "./assistant-account-action";
@@ -99,6 +100,9 @@ export function AssistantResult({
 		);
 	const result = parsed.data;
 	const data = result.data as Record<string, unknown> | null;
+	const roleNotice =
+		result.toolId === "roleAccessNotice" ? parseRoleNotice(data) : null;
+	if (roleNotice) return <AssistantRoleNotice data={roleNotice} />;
 	const owing =
 		result.status === "success" && result.toolId === "readOutstandingFees"
 			? parseOutstandingFees(data)

@@ -1,7 +1,12 @@
 import { canAccessModules, type ModuleId, type ResolvedModuleAccess } from "@school-clerk/utils/module-config";
 import type { AiCapabilityKey } from "../capabilities";
 
-type ToolPolicy = { capability: AiCapabilityKey; modules: readonly ModuleId[] };
+type ToolPolicy = {
+  capability: AiCapabilityKey;
+  modules: readonly ModuleId[];
+  /** Narrows a shared capability to fewer roles for this one tool. */
+  roles?: readonly string[];
+};
 
 // Requirements follow the data each tool actually reads/writes, not the broad
 // capability label. These are not universal module dependencies or grants.
@@ -13,7 +18,6 @@ const toolPolicies = {
   prepareStudentRegistration: { capability: "students.enrollment", modules: ["STUDENT_MANAGEMENT", "ACADEMIC_PROGRAMS"] },
   prepareStudentCorrection: { capability: "students.enrollment", modules: ["STUDENT_MANAGEMENT"] },
   readSchoolCollections: { capability: "finance.read", modules: ["BILLING_FINANCE"] },
-  readOutstandingFees: { capability: "finance.read", modules: ["STUDENT_MANAGEMENT", "BILLING_FINANCE"] },
   preparePaymentCorrection: { capability: "finance.write", modules: ["BILLING_FINANCE"] },
   searchStudents: { capability: "students.read", modules: ["STUDENT_MANAGEMENT", "ACADEMIC_PROGRAMS"],
 	},
@@ -38,6 +42,7 @@ const toolPolicies = {
   searchStaffMembers: { capability: "staff.read", modules: ["STAFF_MANAGEMENT", "ACADEMIC_PROGRAMS", "ATTENDANCE"],
 	},
   getTeacherWorkspaceSummary: { capability: "staff.read", modules: ["STAFF_MANAGEMENT", "ASSESSMENT_AND_EXAMS", "ATTENDANCE"],
+		roles: ["Admin", "HR"],
 	},
   prepareClassAttendance: { capability: "attendance.write", modules: ["ATTENDANCE"] },
   getStudentAttendanceHistory: { capability: "attendance.read", modules: ["ATTENDANCE"],
@@ -48,8 +53,9 @@ const toolPolicies = {
 } satisfies Record<string, ToolPolicy>;
 
 export function getSchoolAiToolPolicy(toolName: string): ToolPolicy | null {
+const toolPolicyMap: Record<string, ToolPolicy> = toolPolicies;
   if (!Object.hasOwn(toolPolicies, toolName)) return null;
-  return toolPolicies[toolName as keyof typeof toolPolicies];
+  return toolPolicyMap[toolName] ?? null;
 }
 
 export function canUseSchoolAiTool(
@@ -58,8 +64,11 @@ export function canUseSchoolAiTool(
   capabilities: readonly AiCapabilityKey[],
 ) {
   const policy = getSchoolAiToolPolicy(toolName);
+  role?: string | null,
   return Boolean(policy && capabilities.includes(policy.capability) &&
     canAccessModules(access, ["AI_ASSISTANT", ...policy.modules]));
+  if (policy?.roles && role !== undefined && !(role && policy.roles.includes(role)))
+    return false;
 }
 
 export function hasSchoolAiCapabilityModules(capability: AiCapabilityKey, access: ResolvedModuleAccess) {
@@ -67,8 +76,12 @@ export function hasSchoolAiCapabilityModules(capability: AiCapabilityKey, access
     policy.capability === capability && canUseSchoolAiTool(name, access, [capability]));
 }
 
-export function getSchoolAiAvailableToolNames(access: ResolvedModuleAccess, capabilities: readonly AiCapabilityKey[]) {
-  return Object.keys(toolPolicies).filter((name) => canUseSchoolAiTool(name, access, capabilities));
+export function getSchoolAiAvailableToolNames(
+  access: ResolvedModuleAccess,
+  capabilities: readonly AiCapabilityKey[],
+  role?: string | null,
+) {
+  return Object.keys(toolPolicies).filter((name) => canUseSchoolAiTool(name, access, capabilities, role));
 }
 
 export class SchoolAiToolAccessError extends Error {

@@ -28,6 +28,10 @@ export const assistantSettingsSchema = z
 		dailyTokenLimit: z.number().int().min(200000).max(10000000),
 		concurrentRunLimit: z.number().int().min(1).max(5),
 		disabledCapabilities: z.array(z.string().max(80)).max(30),
+		allowedRoles: z
+			.array(z.enum(["Admin", "Registrar", "Accountant", "Teacher"]))
+			.max(4)
+			.optional(),
 	})
 	.strict();
 export const assistantResultSchema = z.object({
@@ -54,6 +58,7 @@ export function mergeAssistantRecords(
 export { assistantToolInfo, assistantToolCatalog } from "./catalog";
 
 export * from "./account-actions";
+export * from "./roles";
 
 export * from "./attendance-draft";
 

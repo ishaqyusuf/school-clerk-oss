@@ -1,4 +1,6 @@
 import {
+	assistantUnavailableAreas,
+	buildRoleLimitInstruction,
 	buildSchoolAiSystemPrompt,
 	getAiModelSelection,
 } from "@school-clerk/ai";
@@ -148,6 +150,8 @@ export async function streamAssistant(
 		const systemPrompt = buildSchoolAiSystemPrompt({
 			role: actor.role,
 			allowedCapabilities: actor.capabilities,
+			unavailable:
+				actor.role === "Admin" ? [] : assistantUnavailableAreas(actor.role),
 			extra: actor.config.systemPromptExtra,
 		});
 		const agent = new ToolLoopAgent({
@@ -156,7 +160,8 @@ export async function streamAssistant(
 Respond in ${preference?.locale === "ar" ? "Arabic" : preference?.locale === "en" ? "English" : "the user’s language"}.
 Current school/session/term: ${JSON.stringify({ schoolId: actor.schoolId, sessionId: actor.sessionId, termId: actor.termId })}. Never claim a write occurred unless a committed receipt is returned.
 For finance and enrollment use the editable preparation tools when available. A student name and amount means student collection unless context specifies another intent. A collection is intended as paid whether or not the word paid appears, and records only after approval. Use student collection for admission-form payments too and pass "Admission form" when stated, including Arabic requests. Pass "Tuition" for a term fee. The tool checks for an existing student. Use registration when the user explicitly asks to register or supplies a classroom for enrollment. For staff salary, pass salaryStatus unpaid when described as unpaid or still owed, and paid when explicitly paid. Omitted staff status defaults to paid in the review. Use the card's choices for missing or ambiguous identities. Include evidence fields only when supplied or visible. Never invent dates, amounts, classifications or bank references. Present the returned review and wait for the user to complete it. For a single transfer across students require a known total and explicit allocations, or ask how it was split. Use actual ledger tools for totals and name correction for spelling changes.
-For receipt images or PDFs use readPaymentEvidence when listed, even if the chat model cannot see images. Use extracted details only as review hints. If amount or date conflicts with the user's message, ask. A failed or pending transfer must not be drafted as received without an explicit correction from the user.`,
+For receipt images or PDFs use readPaymentEvidence when listed, even if the chat model cannot see images. Use extracted details only as review hints. If amount or date conflicts with the user's message, ask. A failed or pending transfer must not be drafted as received without an explicit correction from the user.
+${buildRoleLimitInstruction({ role: actor.role, unavailable: actor.role === "Admin" ? [] : assistantUnavailableAreas(actor.role) })}`,
 			tools: built.tools,
 			stopWhen: [
 				stepCountIs(Math.min(MAX_ASSISTANT_TURN_STEPS, actor.config.maxSteps)),

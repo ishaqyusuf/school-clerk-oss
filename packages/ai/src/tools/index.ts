@@ -30,7 +30,7 @@ export function createSchoolAiTools(
 	})).map(({ key }) => key);
 	const availableTools: ToolSet = {};
 	for (const [name, definition] of Object.entries(tools)) {
-		if (canUseSchoolAiTool(name, ctx.moduleAccess, allowedCapabilities)) availableTools[name] = definition;
+		if (canUseSchoolAiTool(name, ctx.moduleAccess, allowedCapabilities, ctx.role)) availableTools[name] = definition;
 	}
 	return availableTools;
 }

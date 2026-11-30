@@ -7,7 +7,11 @@ import {
 } from "../../assistant/account-actions";
 import { createConversationExport } from "../../assistant/artifacts";
 import { completeAttendanceDraft } from "../../assistant/attendance-draft";
-import { attendanceDraftSubmission } from "@school-clerk/ai/contracts";
+import { sendGuardianMessages } from "../../assistant/guardian-messages";
+import {
+	attendanceDraftSubmission,
+	guardianMessagesSendInput,
+} from "@school-clerk/ai/contracts";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { authenticatedProcedure, createTRPCRouter } from "../init";
@@ -23,7 +27,7 @@ import {
 	jsonValue,
 } from "@school-clerk/db/assistant";
 import { assistantSettingsSchema } from "@school-clerk/ai/contracts";
-import { aiCapabilities } from "@school-clerk/ai";
+import { aiCapabilities, assistantRoleGuide } from "@school-clerk/ai";
 const id = z.string().min(1).max(191);
 export const assistantRouter = createTRPCRouter({
 	completeAccountAction: authenticatedProcedure
@@ -32,6 +36,9 @@ export const assistantRouter = createTRPCRouter({
 	completeAttendanceDraft: authenticatedProcedure
 		.input(attendanceDraftSubmission)
 		.mutation(({ ctx, input }) => completeAttendanceDraft(ctx, input)),
+	sendGuardianMessages: authenticatedProcedure
+		.input(guardianMessagesSendInput)
+		.mutation(({ ctx, input }) => sendGuardianMessages(ctx, input)),
 	createStaffForSalaryDraft: authenticatedProcedure
 		.input(z.object({ draftId: id }).strict())
 		.mutation(({ ctx, input }) =>
@@ -146,6 +153,8 @@ export const assistantRouter = createTRPCRouter({
 			),
 			capabilities: actor.capabilities,
 			availableTools: actor.availableTools,
+			role: actor.role,
+			roleGuide: assistantRoleGuide(actor.role, actor.capabilities),
 			schoolId: actor.schoolId,
 			sessionId: actor.sessionId,
 			termId: actor.termId,
@@ -285,10 +294,17 @@ export const assistantRouter = createTRPCRouter({
 				)
 			)
 				throw new TRPCError({ code: "BAD_REQUEST" });
+			// Admin always keeps access; other roles are explicit school grants.
+			const data = {
+				...input,
+				allowedRoles: input.allowedRoles
+					? ["Admin", ...input.allowedRoles.filter((role) => role !== "Admin")]
+					: undefined,
+			};
 			return ctx.db.schoolAssistantConfig.upsert({
 				where: { schoolProfileId: actor.schoolId },
-				create: { schoolProfileId: actor.schoolId, ...input },
-				update: input,
+				create: { schoolProfileId: actor.schoolId, ...data },
+				update: data,
 			});
 		}),
 	preferences: authenticatedProcedure.query(async ({ ctx }) => {
@@ -336,7 +352,11 @@ export const assistantRouter = createTRPCRouter({
 			});
 		}),
 	usage: authenticatedProcedure.query(async ({ ctx }) => {
-		const actor = await resolveAssistantActor(ctx, true);
+		// Admins read usage while the Assistant is off; staff read their own while on.
+		const actor = await resolveAssistantActor(
+			ctx,
+			ctx.currentUser?.role === "Admin",
+		);
 		const day = new Date().toISOString().slice(0, 10);
 		const rows = await ctx.db.assistantUsageReservation.findMany({
 			where: { schoolProfileId: actor.schoolId, userId: actor.userId, day },

@@ -626,20 +626,24 @@ export function buildAccountTools(
 			inputSchema: registrationDraft,
 			execute: async (input) => {
 				await assertAccess("prepareStudentRegistration");
-				if (input.fees.length) await assertAccess("prepareStudentCollection");
+				// Roles without finance access register the student; payments stay with finance staff.
+				const fees = actor.availableTools.includes("prepareStudentCollection")
+					? input.fees
+					: [];
+				if (fees.length) await assertAccess("prepareStudentCollection");
 				const [classroomId, matches] = await Promise.all([
 					exactClassroom(ctx, actor, input.classroom),
 					findStudents(
 						input.name,
-						!input.fees.some(
+						!fees.some(
 							(fee) => studentFeeLabel(fee.name) === "admission form",
 						),
 					),
 				]);
-				if (matches.length && input.fees.length)
+				if (matches.length && fees.length)
 					return prepareCollection(
 						{
-							students: input.fees.map(({ name, amount }) => ({
+							students: fees.map(({ name, amount }) => ({
 								name: input.name,
 								fee: name,
 								amount,
@@ -654,6 +658,7 @@ export function buildAccountTools(
 					{
 						action: "register_student",
 						...input,
+						fees,
 						classroomId,
 						matches,
 					},

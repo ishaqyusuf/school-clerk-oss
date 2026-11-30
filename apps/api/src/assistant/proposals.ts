@@ -9,6 +9,7 @@ import { moneyDraftToolNames } from "@school-clerk/ai/contracts";
 import { TRPCError } from "@trpc/server";
 import type { TRPCContext } from "../trpc/init";
 import { resolveAssistantActor } from "./actor";
+import { assertProposalInRoleScope } from "./role-scope";
 import { buildAssistantTools } from "./tools";
 
 export async function decideProposal(
@@ -32,8 +33,7 @@ export async function decideProposal(
 		))
 	)
 		throw new TRPCError({ code: "NOT_FOUND" });
-	if (!actor.availableTools.includes(proposal.toolName))
-		throw new TRPCError({ code: "FORBIDDEN" });
+	assertProposalInRoleScope(actor, proposal.toolName, proposal.payload);
 	if (proposal.status === "completed")
 		return { status: "completed", result: proposal.result };
 	if (!input.approve) {

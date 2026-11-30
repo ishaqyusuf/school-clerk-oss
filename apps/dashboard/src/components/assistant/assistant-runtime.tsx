@@ -39,6 +39,8 @@ import { AssistantAttachments, type AssistantAttachmentActions } from "./assista
 import { AssistantAnswer } from "./assistant-answer";
 import { owingPaymentPrompt } from "./assistant-owing";
 import { mergeAssistantRecords } from "@school-clerk/ai/contracts";
+import { useAuth } from "@/hooks/use-auth";
+import { AssistantRoleGuideCard } from "./assistant-role-guide";
 import {
 	type AssistantReview,
 	AssistantReviewTray,
@@ -54,6 +56,8 @@ export function AssistantRuntime() {
 		createStudent && createStudentReturnTo === "assistant";
 	const [historyOpen, setHistoryOpen] = useState(false);
 	const [settingsOpen, setSettingsOpen] = useState(false);
+	// School settings are Admin-only; staff see their role's message instead.
+	const isAdmin = useAuth().role === "Admin";
 	const [search, setSearch] = useState("");
 	const [archived, setArchived] = useState(false);
 	const [cursor, setCursor] = useState<string | undefined>();
@@ -278,14 +282,16 @@ export function AssistantRuntime() {
 					>
 						<History className="size-4" />
 					</Button>
-					<Button
-						size="icon"
-						variant="ghost"
-						aria-label="Assistant settings"
-						onClick={() => setSettingsOpen(true)}
-					>
-						<Settings className="size-4" />
-					</Button>
+					{isAdmin && (
+						<Button
+							size="icon"
+							variant="ghost"
+							aria-label="Assistant settings"
+							onClick={() => setSettingsOpen(true)}
+						>
+							<Settings className="size-4" />
+						</Button>
+					)}
 					{!state.target && (
 						<>
 							<Button
@@ -333,16 +339,20 @@ export function AssistantRuntime() {
 					) : c.bootstrap.isError ? (
 						<div role="alert" className="rounded-lg border p-4">
 							<p className="text-sm">
-								Assistant is unavailable. Check school access or enable it in
-								settings.
+								{isAdmin
+									? "Assistant is unavailable. Check school access or enable it in settings."
+									: (c.bootstrap.error?.message ??
+										"Assistant is unavailable for your account.")}
 							</p>
-							<Button
-								variant="outline"
-								className="mt-3"
-								onClick={() => setSettingsOpen(true)}
-							>
-								Open settings
-							</Button>
+							{isAdmin && (
+								<Button
+									variant="outline"
+									className="mt-3"
+									onClick={() => setSettingsOpen(true)}
+								>
+									Open settings
+								</Button>
+							)}
 						</div>
 					) : null}
 					{!c.chat.messages.length &&
@@ -356,28 +366,12 @@ export function AssistantRuntime() {
 									What would you like to get done?
 								</h2>
 								<p className="mt-3 max-w-lg text-sm leading-6 text-muted-foreground">
-									Find records, check balances, and prepare school actions. You
-									review changes before they are saved.
+									Look up school records and prepare actions. You review
+									changes before they are saved.
 								</p>
-								<div className="mt-6 flex flex-wrap gap-2">
-									{[
-										["students.read", "Find a student"],
-										["finance.read", "Check a student’s fee balance"],
-										["inventory.read", "Show low-stock items"],
-									]
-										.filter(([cap]) =>
-											c.bootstrap.data?.capabilities.includes(cap as never),
-										)
-										.map(([, text]) => (
-											<Button
-												key={text}
-												variant="outline"
-												onClick={() => state.set({ draft: text })}
-											>
-												{text}
-											</Button>
-										))}
-								</div>
+								{c.bootstrap.data?.roleGuide ? (
+									<AssistantRoleGuideCard guide={c.bootstrap.data.roleGuide} />
+								) : null}
 							</div>
 						)}
 					{!c.bootstrap.isError &&
@@ -542,6 +536,7 @@ export function AssistantRuntime() {
 				<div className="mx-auto max-w-3xl">
 					<AssistantAttachments controller={c} ref={attachments} />
 					<Textarea
+						data-assistant-composer
 						ref={composer}
 						dir="auto"
 						aria-label="Message the assistant"

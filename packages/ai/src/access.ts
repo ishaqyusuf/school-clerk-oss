@@ -7,8 +7,19 @@ import {
 } from "./capabilities";
 import { safeJsonParse } from "./schemas";
 import { hasSchoolAiCapabilityModules } from "./tools/module-policy";
-const CURRENT_RELEASED_CHAT_ROLES = ["Admin"];
+import {
+	ASSISTANT_RELEASED_ROLES,
+	isAssistantReleasedRole,
+} from "./contracts/roles";
+export { ASSISTANT_RELEASED_ROLES, isAssistantReleasedRole };
 const DEFAULT_ALLOWED_ROLES = ["Admin"];
+/** Roles this school has turned the Assistant on for. Admin is always included. */
+export function getAssistantAllowedRoles(config: Pick<SchoolAssistantConfig, "allowedRoles"> | null) {
+	const roles = safeJsonParse<string[]>(config?.allowedRoles, DEFAULT_ALLOWED_ROLES);
+	return ASSISTANT_RELEASED_ROLES.filter(
+		(role) => role === "Admin" || (Array.isArray(roles) && roles.includes(role)),
+	);
+}
 export function getAllowedCapabilities({
 	role,
 	config,
@@ -33,7 +44,7 @@ export function getAllowedCapabilities({
 	if (
 		!config.enabled ||
 		!role ||
-		!CURRENT_RELEASED_CHAT_ROLES.includes(role) ||
+		!isAssistantReleasedRole(role) ||
 		!allowedRoles.includes(role)
 	) {
 		return [] as AiCapabilityKey[];

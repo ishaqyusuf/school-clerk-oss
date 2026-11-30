@@ -237,6 +237,10 @@ export function createAssessmentTools(
 					const departments = await database.classRoomDepartment.findMany({
 						where: {
 							deletedAt: null,
+							// Teachers only see the classes assigned to them this term.
+							...(ctx.teacherScope
+								? { id: { in: ctx.teacherScope.classroomDepartmentIds } }
+								: {}),
 							classRoom: {
 								schoolProfileId: ctx.schoolId,
 								schoolSessionId: ctx.sessionId,
@@ -367,6 +371,22 @@ export function createAssessmentTools(
 					}
 
 					const departmentSubject = subjectMatches[0];
+					if (
+						departmentSubject &&
+						ctx.teacherScope &&
+						!ctx.teacherScope.departmentSubjectIds.includes(departmentSubject.id)
+					) {
+						const output = blockedOutput({
+							toolName: "recordAssessmentScores",
+							message: "This subject is not assigned to you for this class.",
+						});
+						await finishAssistantToolExecution({
+							toolExecutionId: guarded.executionId,
+							status: "blocked",
+							output,
+						});
+						return output;
+					}
 					if (!departmentSubject) {
 						const output = blockedOutput({
 							toolName: "recordAssessmentScores",
