@@ -390,6 +390,9 @@ function ImportTable({
 					</Button>
 				</div>
 			)}
+			{review.batches.map((batch) => (
+				<ImportBatch key={batch.jobId} batch={batch} review={review} />
+			))}
 			<nav
 				className="flex gap-1 overflow-x-auto pb-1"
 				aria-label="Record categories"
@@ -780,5 +783,92 @@ function ImportConfirmation({
 				</DialogFooter>
 			</DialogContent>
 		</Dialog>
+	);
+}
+
+function ImportBatch({
+	batch,
+	review,
+}: {
+	batch: ImportReview["batches"][number];
+	review: ImportReview;
+}) {
+	const [confirming, setConfirming] = useState(false);
+	const [pending, setPending] = useState(false);
+	const [error, setError] = useState<string>();
+	const [expired, setExpired] = useState(batch.expires <= Date.now());
+	useEffect(() => {
+		const remaining = batch.expires - Date.now();
+		setExpired(remaining <= 0);
+		if (remaining <= 0) return;
+		const timer = setTimeout(() => setExpired(true), remaining);
+		return () => clearTimeout(timer);
+	}, [batch.expires]);
+	if (expired) return null;
+	const until = new Date(batch.expires).toLocaleTimeString([], {
+		hour: "numeric",
+		minute: "2-digit",
+	});
+	return (
+		<section
+			aria-label="Imported batch"
+			className="flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-sm"
+		>
+			<p className="min-w-0">
+				{confirming
+					? `Reverse all ${batch.rows} rows (${ngn.format(batch.amount)})? Every payment and charge from this batch is reversed together, or none are.`
+					: `${batch.rows} rows imported · ${ngn.format(batch.amount)}. You can undo the whole batch until ${until}.`}
+				{error && (
+					<span role="alert" className="block text-destructive">
+						{error}
+					</span>
+				)}
+			</p>
+			<div className="flex gap-2">
+				{confirming ? (
+					<>
+						<Button
+							size="sm"
+							variant="outline"
+							disabled={pending}
+							onClick={() => setConfirming(false)}
+						>
+							Keep batch
+						</Button>
+						<Button
+							size="sm"
+							variant="destructive"
+							disabled={pending}
+							onClick={async () => {
+								setPending(true);
+								setError(undefined);
+								try {
+									await review.undoJob(batch.jobId);
+									setConfirming(false);
+								} catch (cause) {
+									setError(
+										cause instanceof Error
+											? cause.message
+											: "The batch could not be undone.",
+									);
+								} finally {
+									setPending(false);
+								}
+							}}
+						>
+							{pending ? "Undoing…" : "Undo batch"}
+						</Button>
+					</>
+				) : (
+					<Button
+						size="sm"
+						variant="outline"
+						onClick={() => setConfirming(true)}
+					>
+						Undo batch
+					</Button>
+				)}
+			</div>
+		</section>
 	);
 }

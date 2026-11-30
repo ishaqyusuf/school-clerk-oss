@@ -133,6 +133,28 @@ export function useImportReview(
 		}
 	}
 
+	const batches = jobIds.flatMap((jobId, index) => {
+		const job = queryJobs[index]?.data;
+		if (!job || !complete.has(job.status)) return [];
+		const imported = job.rows.filter((row) => row.status === "IMPORTED");
+		const expiries = imported.flatMap((row) =>
+			row.undoExpiresAt ? [row.undoExpiresAt] : [],
+		);
+		if (!imported.length || expiries.length !== imported.length) return [];
+		return [
+			{
+				jobId,
+				rows: imported.length,
+				amount: imported.reduce(
+					(sum, row) =>
+						sum + Number((row.payload as { amount?: number }).amount ?? 0),
+					0,
+				),
+				expires: Math.min(...expiries),
+			},
+		];
+	});
+
 	useEffect(() => {
 		if (!finishedJobs.replaceAll("|", "")) return;
 		for (const key of [
@@ -317,6 +339,22 @@ export function useImportReview(
 					trpc.finance.getPayments.queryKey(),
 					trpc.finance.getCharges.queryKey(),
 					trpc.finance.getLedgerEntries.queryKey(),
+				].map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+			);
+			retry();
+		},
+		batches,
+		undoJob: async (jobId: string) => {
+			await client.finance.undoPaymentImportJob.mutate({ jobId });
+			await queryClient.invalidateQueries({
+				queryKey: trpc.finance.getPaymentImportJob.queryKey({ jobId }),
+			});
+			await Promise.all(
+				[
+					trpc.finance.getPayments.queryKey(),
+					trpc.finance.getCharges.queryKey(),
+					trpc.finance.getLedgerEntries.queryKey(),
+					trpc.finance.getWorkspaceSummary.queryKey(),
 				].map((queryKey) => queryClient.invalidateQueries({ queryKey })),
 			);
 			retry();

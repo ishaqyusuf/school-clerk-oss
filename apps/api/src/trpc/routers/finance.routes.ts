@@ -59,6 +59,7 @@ import {
 	retryPaymentImportJob,
 	startPaymentImportJob,
 	verifyPaymentImport,
+	undoPaymentImportJob,
 	undoPaymentImportRow,
 } from "../../db/queries/payment-import";
 import {
@@ -523,6 +524,9 @@ export const financeRouter = createTRPCRouter({
 			if (!input.jobId || !input.rowId) throw new TRPCError({ code: "BAD_REQUEST" });
 			return undoPaymentImportRow(ctx, { jobId: input.jobId, rowId: input.rowId });
 		}),
+	undoPaymentImportJob: studentFinanceProcedure
+		.input(z.object({ jobId: z.string().uuid() }))
+		.mutation(({ ctx, input }) => undoPaymentImportJob(ctx, { jobId: input.jobId })),
 
 	startPaymentImportJob: studentFinanceProcedure
 		.input(startPaymentImportJobSchema)

@@ -941,6 +941,8 @@ function serializePaymentImportJob(
 }
 
 const undoWindowMs = 10 * 60 * 1_000;
+const workerRecheckMs = 30_000;
+const workerProgressMs = 1_500;
 
 async function summarizePaymentImportJob(
 	db: Pick<
@@ -1026,93 +1028,182 @@ async function dispatchPaymentImportJob(db: PaymentImportDb, jobId: string) {
 	}
 }
 
-export async function undoPaymentImportRow(
-	ctx: TRPCContext,
-	input: { jobId: string; rowId: string },
+type ImportTransaction = Parameters<
+	Parameters<PaymentImportDb["$transaction"]>[0]
+>[0];
+
+const undoTransactionOptions = {
+	isolationLevel: "Serializable" as const,
+	maxWait: 10_000,
+	timeout: 120_000,
+};
+
+async function lockUndoableImportJob(
+	tx: ImportTransaction,
+	input: { jobId: string; schoolProfileId: string; userId: string },
 ) {
+	await tx.$queryRaw`SELECT "id" FROM "FinancePaymentImportJob" WHERE "id"=${input.jobId} AND "schoolProfileId"=${input.schoolProfileId} AND "createdByUserId"=${input.userId} FOR UPDATE`;
+	const job = await tx.financePaymentImportJob.findFirst({
+		where: {
+			id: input.jobId,
+			schoolProfileId: input.schoolProfileId,
+			createdByUserId: input.userId,
+			deletedAt: null,
+			status: { in: ["COMPLETED", "COMPLETED_WITH_FAILURES"] },
+		},
+	});
+	if (!job)
+		throw new TRPCError({
+			code: "NOT_FOUND",
+			message: "A completed import job is required.",
+		});
+	await assertTermLedgerWritable(tx, {
+		schoolProfileId: input.schoolProfileId,
+		termId: job.sessionTermId,
+	});
+	return job;
+}
+
+/** Reverses one imported row inside the caller's transaction. Throws to roll back. */
+async function undoImportedRowInTransaction(
+	ctx: TRPCContext,
+	tx: ImportTransaction,
+	input: {
+		row: PaymentImportJobRowRecord;
+		schoolProfileId: string;
+		userId: string;
+		reason: string;
+	},
+) {
+	const { row, schoolProfileId, userId } = input;
+	const payload = row.payload as PersistedPaymentImportRow | undefined;
+	if (
+		!row.completedAt ||
+		!payload?.reviewLedger ||
+		Date.now() - row.completedAt.getTime() > undoWindowMs
+	)
+		throw new TRPCError({
+			code: "CONFLICT",
+			message: `The undo window for row ${row.lineNumber} has closed.`,
+		});
+	if (row.paymentId) {
+		await tx.$queryRaw`SELECT "id" FROM "FinancePayment" WHERE "id"=${row.paymentId} AND "schoolProfileId"=${schoolProfileId} FOR UPDATE`;
+		await reverseFinancePaymentInTransaction(ctx, tx, {
+			paymentId: row.paymentId,
+			note: input.reason,
+		});
+	}
+	if (row.chargeId && (!row.paymentId || payload.createdCharge)) {
+		const charge = await tx.financeCharge.updateMany({
+			where: {
+				id: row.chargeId,
+				schoolProfileId,
+				status: "PENDING",
+				deletedAt: null,
+				amountPaid: 0,
+			},
+			data: {
+				status: "CANCELLED",
+				cancelledAt: new Date(),
+				cancelledById: userId,
+				cancellationReason: input.reason,
+			},
+		});
+		if (!row.paymentId && !charge.count)
+			throw new TRPCError({
+				code: "CONFLICT",
+				message: `The salary payable on row ${row.lineNumber} has changed since import.`,
+			});
+	}
+	await tx.financePaymentImportJobRow.update({
+		where: { id: row.id },
+		data: { status: "SKIPPED", reason: input.reason },
+	});
+}
+
+function undoActor(ctx: TRPCContext) {
 	requireFinanceWriteAccess(ctx);
 	const schoolProfileId = ctx.profile.schoolId;
 	const userId = ctx.currentUser?.id;
 	if (!schoolProfileId || !userId)
 		throw new TRPCError({ code: "UNAUTHORIZED" });
-	return ctx.db.$transaction(
-		async (tx) => {
-			await tx.$queryRaw`SELECT "id" FROM "FinancePaymentImportJob" WHERE "id"=${input.jobId} AND "schoolProfileId"=${schoolProfileId} AND "createdByUserId"=${userId} FOR UPDATE`;
-			const job = await tx.financePaymentImportJob.findFirst({
-				where: {
-					id: input.jobId,
-					schoolProfileId,
-					createdByUserId: userId,
-					deletedAt: null,
-					status: { in: ["COMPLETED", "COMPLETED_WITH_FAILURES"] },
-				},
+	return { schoolProfileId, userId };
+}
+
+export async function undoPaymentImportRow(
+	ctx: TRPCContext,
+	input: { jobId: string; rowId: string },
+) {
+	const { schoolProfileId, userId } = undoActor(ctx);
+	return ctx.db.$transaction(async (tx) => {
+		const job = await lockUndoableImportJob(tx, {
+			jobId: input.jobId,
+			schoolProfileId,
+			userId,
+		});
+		await tx.$queryRaw`SELECT "id" FROM "FinancePaymentImportJobRow" WHERE "id"=${input.rowId} AND "jobId"=${job.id} FOR UPDATE`;
+		const row = await tx.financePaymentImportJobRow.findFirst({
+			where: {
+				id: input.rowId,
+				jobId: job.id,
+				status: "IMPORTED",
+				deletedAt: null,
+			},
+		});
+		if (!row)
+			throw new TRPCError({
+				code: "CONFLICT",
+				message: "The undo window for this row has closed.",
 			});
-			if (!job)
-				throw new TRPCError({
-					code: "NOT_FOUND",
-					message: "A completed import job is required.",
-				});
-			await tx.$queryRaw`SELECT "id" FROM "FinancePaymentImportJobRow" WHERE "id"=${input.rowId} AND "jobId"=${job.id} FOR UPDATE`;
-			const row = await tx.financePaymentImportJobRow.findFirst({
-				where: {
-					id: input.rowId,
-					jobId: job.id,
-					status: "IMPORTED",
-					deletedAt: null,
-				},
+		await undoImportedRowInTransaction(ctx, tx, {
+			row,
+			schoolProfileId,
+			userId,
+			reason: "Import row undone",
+		});
+		await summarizePaymentImportJob(tx, job);
+		return { success: true, undoneRows: 1 };
+	}, undoTransactionOptions);
+}
+
+/**
+ * Reverses every imported row of a job in one transaction. Any row that can no
+ * longer be reversed rolls the whole batch back, so the ledger never keeps a
+ * partially undone import.
+ */
+export async function undoPaymentImportJob(
+	ctx: TRPCContext,
+	input: { jobId: string },
+) {
+	const { schoolProfileId, userId } = undoActor(ctx);
+	const result = await ctx.db.$transaction(async (tx) => {
+		const job = await lockUndoableImportJob(tx, {
+			jobId: input.jobId,
+			schoolProfileId,
+			userId,
+		});
+		await tx.$queryRaw`SELECT "id" FROM "FinancePaymentImportJobRow" WHERE "jobId"=${job.id} AND "status"='IMPORTED' FOR UPDATE`;
+		const rows = await tx.financePaymentImportJobRow.findMany({
+			where: { jobId: job.id, status: "IMPORTED", deletedAt: null },
+			orderBy: { lineNumber: "desc" },
+		});
+		if (!rows.length)
+			throw new TRPCError({
+				code: "CONFLICT",
+				message: "This import has no rows left to undo.",
 			});
-			const payload = row?.payload as PersistedPaymentImportRow | undefined;
-			if (
-				!row?.completedAt ||
-				!payload?.reviewLedger ||
-				Date.now() - row.completedAt.getTime() > undoWindowMs
-			)
-				throw new TRPCError({
-					code: "CONFLICT",
-					message: "The undo window for this row has closed.",
-				});
-			await assertTermLedgerWritable(tx, {
+		for (const row of rows)
+			await undoImportedRowInTransaction(ctx, tx, {
+				row,
 				schoolProfileId,
-				termId: job.sessionTermId,
+				userId,
+				reason: "Import batch undone",
 			});
-			if (row.paymentId) {
-				await tx.$queryRaw`SELECT "id" FROM "FinancePayment" WHERE "id"=${row.paymentId} AND "schoolProfileId"=${schoolProfileId} FOR UPDATE`;
-				await reverseFinancePaymentInTransaction(ctx, tx, {
-					paymentId: row.paymentId,
-					note: "Import row undone",
-				});
-			}
-			if (row.chargeId && (!row.paymentId || payload.createdCharge)) {
-				const charge = await tx.financeCharge.updateMany({
-					where: {
-						id: row.chargeId,
-						schoolProfileId,
-						status: "PENDING",
-						deletedAt: null,
-						amountPaid: 0,
-					},
-					data: {
-						status: "CANCELLED",
-						cancelledAt: new Date(),
-						cancelledById: userId,
-						cancellationReason: "Import row undone",
-					},
-				});
-				if (!row.paymentId && !charge.count)
-					throw new TRPCError({
-						code: "CONFLICT",
-						message: "This salary payable has changed since import.",
-					});
-			}
-			await tx.financePaymentImportJobRow.update({
-				where: { id: row.id },
-				data: { status: "SKIPPED", reason: "Import undone" },
-			});
-			await summarizePaymentImportJob(tx, job);
-			return { success: true };
-		},
-		{ isolationLevel: "Serializable" },
-	);
+		await summarizePaymentImportJob(tx, job);
+		// Each reversed payment records its own cancellation; row receipts keep the batch reason.
+		return { success: true, undoneRows: rows.length };
+	}, undoTransactionOptions);
+	return result;
 }
 
 export async function startPaymentImportJob(
@@ -1206,56 +1297,61 @@ export async function startPaymentImportJob(
 		});
 	}
 
-	const job = await ctx.db.financePaymentImportJob.create({
-		data: {
-			schoolProfileId,
-			schoolSessionId: session.id,
-			sessionTermId: term.id,
-			createdByUserId: ctx.currentUser?.id ?? null,
-			mode: input.mode,
-			method: input.method?.trim() || null,
-			sourceFileName: input.sourceFileName?.trim() || null,
-			totalRows: persistedRows.length,
-			totalAmount: new Prisma.Decimal(
-				executableRows.reduce((sum, row) => sum + row.amount, 0),
-			),
-		},
-	});
-
-	await ctx.db.financePaymentImportJobRow.createMany({
-		data: persistedRows.map((row) => ({
-			jobId: job.id,
-			lineNumber: row.lineNumber,
-			status: row.skip ? "SKIPPED" : "PENDING",
-			payload: row,
-			fingerprint: fingerprintRow(input.mode, term.id, row, row.feeTermId),
-			counterpartyId: row.counterpartyId,
-			studentTermFormId: row.studentTermFormId ?? null,
-			streamId: row.streamId,
-			itemId: row.itemId ?? null,
-			completedAt: row.skip ? new Date() : null,
-		})),
-	});
-
-	await ctx.db.activity.create({
-		data: {
-			schoolProfileId,
-			userId: ctx.currentUser?.id ?? "system",
-			author: ctx.currentUser?.name ?? "System",
-			source: "user",
-			type: "finance_payment_import_created",
-			title: "Payment import created",
-			description: `${persistedRows.length} ${input.mode.toLowerCase()} payment rows queued.`,
-			meta: {
-				jobId: job.id,
-				termId: term.id,
+	// The job, its rows and the audit entry commit together, so a failed start
+	// never leaves a half-written job for the worker to pick up.
+	const job = await ctx.db.$transaction(async (tx) => {
+		const job = await tx.financePaymentImportJob.create({
+			data: {
+				schoolProfileId,
+				schoolSessionId: session.id,
+				sessionTermId: term.id,
+				createdByUserId: ctx.currentUser?.id ?? null,
+				mode: input.mode,
+				method: input.method?.trim() || null,
+				sourceFileName: input.sourceFileName?.trim() || null,
 				totalRows: persistedRows.length,
-				executableRows: executableRows.length,
-				skippedRows: persistedRows.length - executableRows.length,
-				duplicateOverrides: executableRows.filter((row) => row.allowDuplicate)
-					.length,
+				totalAmount: new Prisma.Decimal(
+					executableRows.reduce((sum, row) => sum + row.amount, 0),
+				),
 			},
-		},
+		});
+
+		await tx.financePaymentImportJobRow.createMany({
+			data: persistedRows.map((row) => ({
+				jobId: job.id,
+				lineNumber: row.lineNumber,
+				status: row.skip ? "SKIPPED" : "PENDING",
+				payload: row,
+				fingerprint: fingerprintRow(input.mode, term.id, row, row.feeTermId),
+				counterpartyId: row.counterpartyId,
+				studentTermFormId: row.studentTermFormId ?? null,
+				streamId: row.streamId,
+				itemId: row.itemId ?? null,
+				completedAt: row.skip ? new Date() : null,
+			})),
+		});
+
+		await tx.activity.create({
+			data: {
+				schoolProfileId,
+				userId: ctx.currentUser?.id ?? "system",
+				author: ctx.currentUser?.name ?? "System",
+				source: "user",
+				type: "finance_payment_import_created",
+				title: "Payment import created",
+				description: `${persistedRows.length} ${input.mode.toLowerCase()} payment rows queued.`,
+				meta: {
+					jobId: job.id,
+					termId: term.id,
+					totalRows: persistedRows.length,
+					executableRows: executableRows.length,
+					skippedRows: persistedRows.length - executableRows.length,
+					duplicateOverrides: executableRows.filter((row) => row.allowDuplicate)
+						.length,
+				},
+			},
+		});
+		return job;
 	});
 
 	if (options.enqueue !== false) await dispatchPaymentImportJob(ctx.db, job.id);
@@ -1760,16 +1856,17 @@ async function executePaymentImportRow(
 			allocationId: allocation.id,
 			ledgerEntryId: ledgerEntry.id,
 		};
-		if (payload.reviewLedger)
-			await tx.financePaymentImportJobRow.update({
-				where: { id: jobRow.id },
-				data: {
-					...result,
-					payload: { ...payload, createdCharge: !outstandingCharge },
-					status: "IMPORTED",
-					completedAt: new Date(),
-				},
-			});
+		// The row receipt commits with the financial writes, so a crash can never
+		// leave posted money behind a row that still reads as pending.
+		await tx.financePaymentImportJobRow.update({
+			where: { id: jobRow.id },
+			data: {
+				...result,
+				payload: { ...payload, createdCharge: !outstandingCharge },
+				status: "IMPORTED",
+				completedAt: new Date(),
+			},
+		});
 		return result;
 	});
 }
@@ -1825,12 +1922,20 @@ export async function processFinancePaymentImportJob(
 		orderBy: { lineNumber: "asc" },
 	});
 
+	// Module access was verified above. Re-check it periodically rather than
+	// per row, and publish progress on an interval rather than re-reading every
+	// row after each write (which made large jobs quadratic).
+	let modulesCheckedAt = Date.now();
+	let progressAt = Date.now();
 	for (const row of pendingRows) {
 		try {
-			await requireVerifiedSchoolModules(db, job.schoolProfileId, [
-				"BILLING_FINANCE",
-				"STUDENT_MANAGEMENT",
-			]);
+			if (Date.now() - modulesCheckedAt > workerRecheckMs) {
+				await requireVerifiedSchoolModules(db, job.schoolProfileId, [
+					"BILLING_FINANCE",
+					"STUDENT_MANAGEMENT",
+				]);
+				modulesCheckedAt = Date.now();
+			}
 			if ((row.payload as PersistedPaymentImportRow).reviewLedger) {
 				const claim = await db.financePaymentImportJobRow.updateMany({
 					where: {
@@ -1879,7 +1984,10 @@ export async function processFinancePaymentImportJob(
 				},
 			});
 		}
-		await summarizePaymentImportJob(db, job);
+		if (Date.now() - progressAt > workerProgressMs) {
+			await summarizePaymentImportJob(db, job);
+			progressAt = Date.now();
+		}
 	}
 
 	const summary = await summarizePaymentImportJob(db, job);

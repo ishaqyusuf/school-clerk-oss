@@ -4,6 +4,7 @@ import {
 	processFinancePaymentImportJob,
 	retryPaymentImportJob,
 	startPaymentImportJob,
+	undoPaymentImportJob,
 	verifyPaymentImport,
 } from "./payment-import";
 
@@ -334,6 +335,7 @@ describe("payment import jobs", () => {
 					})),
 			},
 			activity: { create: async () => ({ id: "activity-1" }) },
+			$transaction: async (callback: any) => callback(db),
 		};
 
 		const job = await startPaymentImportJob(
@@ -475,7 +477,11 @@ describe("payment import jobs", () => {
 				update: async ({ data }: any) => Object.assign(row, data),
 			},
 			activity: { create: async () => ({ id: "activity-1" }) },
-			$transaction: async (callback: any) => callback(tx),
+			$transaction: async (callback: any) =>
+				callback({
+					...tx,
+					financePaymentImportJobRow: db.financePaymentImportJobRow,
+				}),
 		};
 
 		const result = await processFinancePaymentImportJob(db, "job-1");
@@ -614,7 +620,11 @@ describe("payment import jobs", () => {
 				},
 			},
 			activity: { create: async () => ({ id: "activity-1" }) },
-			$transaction: async (callback: any) => callback(tx),
+			$transaction: async (callback: any) =>
+				callback({
+					...tx,
+					financePaymentImportJobRow: db.financePaymentImportJobRow,
+				}),
 		};
 
 		const result = await processFinancePaymentImportJob(db, "job-1");
@@ -706,5 +716,78 @@ describe("payment import jobs", () => {
 		expect(result?.failedRows).toBe(0);
 		expect(rows[1]?.status).toBe("PENDING");
 		expect(rows[0]?.status).toBe("IMPORTED");
+	});
+});
+
+describe("payment import batch undo", () => {
+	function undoDb(completedAt: Date[]) {
+		const job: any = {
+			id: "11111111-1111-4111-8111-111111111111",
+			schoolProfileId: "school-1",
+			sessionTermId: "term-1",
+			createdByUserId: "user-1",
+			status: "COMPLETED",
+		};
+		const rows: any[] = completedAt.map((date, index) => ({
+			id: `row-${index + 1}`,
+			jobId: job.id,
+			lineNumber: index + 2,
+			status: "IMPORTED",
+			chargeId: `charge-${index + 1}`,
+			paymentId: null,
+			completedAt: date,
+			payload: { amount: 5000, reviewLedger: true },
+		}));
+		const cancelled: string[] = [];
+		const tx: any = {
+			$queryRaw: async () => [],
+			financePaymentImportJob: {
+				findFirst: async () => job,
+				update: async ({ data }: any) => Object.assign(job, data),
+			},
+			financePaymentImportJobRow: {
+				findMany: async ({ where }: any) =>
+					rows.filter((row) => !where.status || row.status === where.status),
+				update: async ({ where, data }: any) =>
+					Object.assign(
+						rows.find((row) => row.id === where.id),
+						data,
+					),
+			},
+			financeCharge: {
+				updateMany: async ({ where }: any) => {
+					cancelled.push(where.id);
+					return { count: 1 };
+				},
+			},
+		};
+		const db = {
+			$transaction: async (callback: any, options: any) => {
+				expect(options.isolationLevel).toBe("Serializable");
+				return callback(tx);
+			},
+		};
+		return { db, job, rows, cancelled };
+	}
+
+	test("reverses every imported row in one transaction", async () => {
+		const { db, job, rows, cancelled } = undoDb([new Date(), new Date()]);
+		const result = await undoPaymentImportJob(baseContext(db), {
+			jobId: job.id,
+		});
+		expect(result.undoneRows).toBe(2);
+		expect(cancelled.sort()).toEqual(["charge-1", "charge-2"]);
+		expect(rows.every((row) => row.status === "SKIPPED")).toBe(true);
+		expect(job.importedRows).toBe(0);
+	});
+
+	test("rejects the whole batch when one row can no longer be undone", async () => {
+		const { db, job } = undoDb([
+			new Date(),
+			new Date(Date.now() - 60 * 60 * 1_000),
+		]);
+		await expect(
+			undoPaymentImportJob(baseContext(db), { jobId: job.id }),
+		).rejects.toThrow("undo window for row 3");
 	});
 });
