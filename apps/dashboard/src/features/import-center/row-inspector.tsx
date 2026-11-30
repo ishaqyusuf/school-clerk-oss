@@ -15,12 +15,7 @@ import {
 import { Input } from "@school-clerk/ui/input";
 import { useQuery } from "@tanstack/react-query";
 import { Merge, MoreHorizontal } from "lucide-react";
-import {
-	cloneElement,
-	useId,
-	useState,
-	type ReactElement,
-} from "react";
+import { cloneElement, useId, useState, type ReactElement } from "react";
 import {
 	type ImportDraft,
 	type ImportRow,

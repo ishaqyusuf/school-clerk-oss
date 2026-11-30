@@ -32,12 +32,26 @@ export function legacyImportDraftKey(
 		: null;
 }
 
-export function saveImportDraft(key: string, draft: ImportDraft) {
+export function saveImportDraft(
+	key: string,
+	draft: ImportDraft,
+	options: { keepSavedAt?: boolean } = {},
+) {
 	localStorage.setItem(
 		key,
-		JSON.stringify({ ...draft, savedAt: new Date().toISOString() }),
+		JSON.stringify({
+			...draft,
+			savedAt:
+				options.keepSavedAt && draft.savedAt
+					? draft.savedAt
+					: new Date().toISOString(),
+		}),
 	);
 }
+
+/** Milliseconds of a draft's last save, for picking the newer copy. */
+export const savedTime = (draft?: ImportDraft | null) =>
+	draft?.savedAt ? Date.parse(draft.savedAt) || 0 : 0;
 
 function parseDraft(value: string | null) {
 	if (!value) return null;

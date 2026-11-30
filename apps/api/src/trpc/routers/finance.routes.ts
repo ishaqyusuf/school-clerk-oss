@@ -63,6 +63,13 @@ import {
 	undoPaymentImportRow,
 } from "../../db/queries/payment-import";
 import {
+	discardImportDraft,
+	discardImportDraftSchema,
+	getImportDraft,
+	saveImportDraft,
+	saveImportDraftSchema,
+} from "../../db/queries/import-draft";
+import {
   type TRPCContext,
   createTRPCRouter,
   moduleProcedure,
@@ -518,6 +525,13 @@ export const financeRouter = createTRPCRouter({
 		.input(verifyPaymentImportSchema)
 		.mutation(({ ctx, input }) => verifyPaymentImport(ctx, input)),
 	getImportCenterTerms: studentFinanceProcedure.query(({ ctx }) => getImportCenterTerms(ctx)),
+	getImportDraft: studentFinanceProcedure.query(({ ctx }) => getImportDraft(ctx)),
+	saveImportDraft: studentFinanceProcedure
+		.input(saveImportDraftSchema)
+		.mutation(({ ctx, input }) => saveImportDraft(ctx, input)),
+	discardImportDraft: studentFinanceProcedure
+		.input(discardImportDraftSchema)
+		.mutation(({ ctx, input }) => discardImportDraft(ctx, input)),
 	undoPaymentImportRow: studentFinanceProcedure
 		.input(z.object({ jobId: z.string().uuid(), rowId: z.string().uuid() }))
 		.mutation(({ ctx, input }) => {

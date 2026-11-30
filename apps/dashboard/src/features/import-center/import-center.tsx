@@ -1,6 +1,7 @@
 "use client";
 
 import { useAuth } from "@/hooks/use-auth";
+import { useTRPC, useTRPCClient } from "@/trpc/client";
 import { Badge } from "@school-clerk/ui/badge";
 import { Button } from "@school-clerk/ui/button";
 import { Checkbox } from "@school-clerk/ui/checkbox";
@@ -21,6 +22,7 @@ import {
 import { useMediaQuery } from "@school-clerk/ui/hooks/use-media-query";
 import { FileSpreadsheet, Upload } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
+import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
 	draftHref,
@@ -30,6 +32,7 @@ import {
 	prepareImportDraft,
 	readImportDraft,
 	saveImportDraft,
+	savedTime,
 } from "./draft";
 import {
 	IMPORT_CENTER_PATH,
@@ -105,15 +108,70 @@ function ScopedImportCenter({
 	const current = useRef<ImportDraft | null>(null);
 	const mounted = useRef(true);
 	const uploadLock = useRef(false);
+	const trpc = useTRPC();
+	const client = useTRPCClient();
+	// The account copy lets a review continue on another device.
+	const remote = useQuery(
+		trpc.finance.getImportDraft.queryOptions(undefined, {
+			staleTime: Number.POSITIVE_INFINITY,
+			refetchOnWindowFocus: false,
+			retry: 1,
+		}),
+	);
+	const [sync, setSync] = useState<SyncState>("device");
+	const pushTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
+		undefined,
+	);
+	const pending = useRef<ImportDraft | null>(null);
+	const sendNow = useCallback(() => {
+		clearTimeout(pushTimer.current);
+		const next = pending.current;
+		pending.current = null;
+		if (!next) return;
+		void client.finance.saveImportDraft
+			.mutate({
+				id: next.id,
+				name: next.name,
+				payload: next as unknown as Record<string, unknown>,
+			})
+			.then(() => {
+				if (mounted.current && !pending.current) setSync("account");
+			})
+			.catch(() => {
+				if (mounted.current) setSync("error");
+			});
+	}, [client]);
+	const push = useCallback(
+		(next: ImportDraft, delay = 1_500) => {
+			pending.current = next;
+			setSync("saving");
+			clearTimeout(pushTimer.current);
+			pushTimer.current = setTimeout(sendNow, delay);
+		},
+		[sendNow],
+	);
 	useEffect(() => {
 		mounted.current = true;
+		const flush = () => sendNow();
+		window.addEventListener("pagehide", flush);
 		return () => {
 			mounted.current = false;
+			window.removeEventListener("pagehide", flush);
+			flush();
 		};
-	}, []);
+	}, [sendNow]);
 	useEffect(() => {
+		if (remote.isPending) return;
 		try {
-			const found = readImportDraft(storageKey, legacyKey);
+			const local = readImportDraft(storageKey, legacyKey);
+			const server = (remote.data?.payload ?? null) as ImportDraft | null;
+			const found = savedTime(server) > savedTime(local) ? server : local;
+			if (found && found === server)
+				saveImportDraft(storageKey, server, { keepSavedAt: true });
+			if (found && remote.isSuccess) {
+				if (savedTime(found) > savedTime(server)) push(found, 0);
+				else setSync("account");
+			}
 			current.current = !requested || found?.id === requested ? found : null;
 			setDraft(current.current);
 			if (current.current && !requested)
@@ -122,7 +180,16 @@ function ScopedImportCenter({
 			setError("This browser could not open the saved draft.");
 			setDraft(null);
 		}
-	}, [storageKey, legacyKey, requested, router]);
+	}, [
+		remote.isPending,
+		remote.isSuccess,
+		remote.data,
+		storageKey,
+		legacyKey,
+		requested,
+		router,
+		push,
+	]);
 
 	const update = useCallback(
 		(action: (draft: ImportDraft) => ImportDraft) => {
@@ -132,15 +199,16 @@ function ScopedImportCenter({
 			const next = { ...changed, savedAt: new Date().toISOString() };
 			current.current = next;
 			try {
-				saveImportDraft(storageKey, next);
+				saveImportDraft(storageKey, next, { keepSavedAt: true });
 			} catch {
 				setError(
 					"This browser could not save the draft. Keep this page open while you review it.",
 				);
 			}
+			push(next);
 			setDraft(next);
 		},
-		[storageKey],
+		[storageKey, push],
 	);
 
 	async function upload(file: File) {
@@ -149,9 +217,11 @@ function ScopedImportCenter({
 		setSaving(true);
 		setError(undefined);
 		try {
-			const next = await prepareImportDraft(file, "Import", useAi);
+			const prepared = await prepareImportDraft(file, "Import", useAi);
 			if (!mounted.current) return;
-			saveImportDraft(storageKey, next);
+			const next = { ...prepared, savedAt: new Date().toISOString() };
+			saveImportDraft(storageKey, next, { keepSavedAt: true });
+			push(next, 0);
 			current.current = next;
 			setDraft(next);
 			setShowUpload(false);
@@ -262,7 +332,15 @@ function ScopedImportCenter({
 					key={draft.id}
 					draft={draft}
 					update={update}
+					sync={sync}
 					onDiscard={() => {
+						const id = current.current?.id;
+						clearTimeout(pushTimer.current);
+						pending.current = null;
+						if (id)
+							void client.finance.discardImportDraft
+								.mutate({ id })
+								.catch(() => undefined);
 						discardImportDraft(storageKey);
 						current.current = null;
 						setDraft(null);
@@ -274,14 +352,24 @@ function ScopedImportCenter({
 	);
 }
 
+type SyncState = "device" | "saving" | "account" | "error";
+const syncText: Record<SyncState, string> = {
+	device: "Saved on this device",
+	saving: "Saving to your account…",
+	account: "Saved to your account",
+	error: "Saved on this device only",
+};
+
 function ImportTable({
 	draft,
 	update,
 	onDiscard,
+	sync,
 }: {
 	draft: ImportDraft;
 	update: (action: (draft: ImportDraft) => ImportDraft) => void;
 	onDiscard: () => void;
+	sync: SyncState;
 }) {
 	const review = useImportReview(draft, update);
 	const desktop = useMediaQuery("(min-width: 1024px)");
@@ -416,7 +504,7 @@ function ImportTable({
 					{draft.savedAt && (
 						<span className="text-muted-foreground">
 							{" "}
-							· Saved on this device{" "}
+							· {syncText[sync]}{" "}
 							{new Date(draft.savedAt).toLocaleString([], {
 								dateStyle: "medium",
 								timeStyle: "short",
