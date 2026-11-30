@@ -114,6 +114,90 @@ function normalizeArabic(value: string) {
 		.toLowerCase();
 }
 
+// Titles that precede names in school records, e.g. "أ. محمد" or "Mallam Musa".
+const nameTitles = new Set([
+	"ا",
+	"استاذ",
+	"الاستاذ",
+	"استاذه",
+	"الاستاذه",
+	"شيخ",
+	"الشيخ",
+	"مالم",
+	"الحاج",
+	"الحاجه",
+	"mr",
+	"mrs",
+	"ms",
+	"miss",
+	"dr",
+	"ustaz",
+	"ustadh",
+	"ustaza",
+	"mallam",
+	"malam",
+	"alhaji",
+	"alhaja",
+	"hajia",
+	"sheikh",
+]);
+
+/** Normalized name without leading titles, keeping at least one token. */
+function withoutTitles(value: string) {
+	const tokens = normalizeArabic(value).split(" ").filter(Boolean);
+	while (tokens.length > 1 && nameTitles.has(tokens[0] as string))
+		tokens.shift();
+	return tokens.join(" ");
+}
+
+const arabicConsonants: Record<string, string> = {
+	ب: "b",
+	ت: "t",
+	ث: "s",
+	ج: "j",
+	ح: "h",
+	خ: "k",
+	د: "d",
+	ذ: "z",
+	ر: "r",
+	ز: "z",
+	س: "s",
+	ش: "s",
+	ص: "s",
+	ض: "d",
+	ط: "t",
+	ظ: "z",
+	غ: "g",
+	ف: "f",
+	ق: "k",
+	ك: "k",
+	ل: "l",
+	م: "m",
+	ن: "n",
+	ه: "h",
+};
+
+/**
+ * Consonant outline of a name token, comparable across Arabic and Latin
+ * spellings: "مبارك" and "Mubarak" both become "mbrk".
+ */
+export function consonantOutline(token: string) {
+	const latin = /[a-z]/.test(token)
+		? token
+				.replace(/sh|th/g, "s")
+				.replace(/kh/g, "k")
+				.replace(/gh/g, "g")
+				.replace(/dh/g, "z")
+				.replace(/ph/g, "f")
+				.replace(/[qc]/g, "k")
+				.replace(/x/g, "ks")
+				.replace(/v/g, "f")
+				.replace(/p/g, "b")
+				.replace(/[aeiouyw'\-]/g, "")
+		: [...token].map((character) => arabicConsonants[character] ?? "").join("");
+	return latin.replace(/(.)\1+/g, "$1");
+}
+
 function normalizedSortedTokens(value: string) {
 	return normalizeArabic(value).split(" ").filter(Boolean).sort().join(" ");
 }
@@ -152,6 +236,29 @@ function classLabel(...parts: Array<string | null | undefined>) {
 }
 
 export function candidateScore(source: string, candidate: string) {
+	const score = spellingScore(withoutTitles(source), withoutTitles(candidate));
+	if (score >= 70) return score;
+	// Different scripts: suggest (never auto-match) when the outlines agree.
+	const sourceTokens = withoutTitles(source).split(" ");
+	const candidateTokens = withoutTitles(candidate).split(" ");
+	const isLatin = (tokens: string[]) =>
+		tokens.some((token) => /[a-z]/.test(token));
+	if (isLatin(sourceTokens) === isLatin(candidateTokens)) return score;
+	const outlines = (tokens: string[]) =>
+		tokens.map(consonantOutline).filter((outline) => outline.length >= 3);
+	const [sourceFirst, ...sourceRest] = outlines(sourceTokens);
+	const candidateOutlines = outlines(candidateTokens);
+	if (sourceFirst && sourceFirst === candidateOutlines[0]) return 78;
+	if (
+		[sourceFirst, ...sourceRest].some(
+			(outline) => outline && candidateOutlines.includes(outline),
+		)
+	)
+		return Math.max(score, 72);
+	return score;
+}
+
+function spellingScore(source: string, candidate: string) {
 	const normalizedSource = normalizeArabic(source);
 	const normalizedCandidate = normalizeArabic(candidate);
 	if (!normalizedSource || !normalizedCandidate) return 0;

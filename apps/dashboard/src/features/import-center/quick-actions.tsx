@@ -11,6 +11,7 @@ import {
 	type ImportDraft,
 	type ImportRow,
 	personKey,
+	splitStaffTitle,
 	splitStudentName,
 	termLabel,
 } from "./model";
@@ -395,6 +396,114 @@ export function StudentMatch({
 				</span>
 			)}
 			{errorLine}
+		</div>
+	);
+}
+
+/**
+ * Shows who a salary row is matched to. Unmatched rows offer a one-click
+ * staff profile that every salary row with the same name is linked to.
+ */
+export function StaffMatch({
+	row,
+	draft,
+	review,
+}: {
+	row: ImportRow;
+	draft: ImportDraft;
+	review: ImportReview;
+}) {
+	const auth = useAuth();
+	const [pending, setPending] = useState(false);
+	const [error, setError] = useState<string>();
+	const match = review.verified?.get(row.lineNumber);
+	if (
+		row.category !== "Salaries" ||
+		!match ||
+		review.receipts.has(row.id) ||
+		draft.decisions[row.id]?.skipped
+	)
+		return null;
+	const person = match.data.counterparties.find(
+		(candidate) => candidate.id === match.row.counterpartyId,
+	);
+	if (person)
+		return (
+			<div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 text-xs">
+				<span className="text-muted-foreground">Matched</span>
+				<span className="font-medium" dir="auto">
+					{person.name}
+				</span>
+				{person.detail && (
+					<span className="text-muted-foreground">· {person.detail}</span>
+				)}
+			</div>
+		);
+	const key = personKey(row.name);
+	const unlinked = draft.rows.filter(
+		(other) =>
+			other.category === "Salaries" &&
+			personKey(other.name) === key &&
+			!draft.decisions[other.id]?.skipped &&
+			!review.receipts.has(other.id) &&
+			!review.verified?.get(other.lineNumber)?.row.counterpartyId,
+	);
+	const similar = match.row.candidates.length;
+	const exact = match.row.candidates.some(
+		(candidate) => candidate.score === 100,
+	);
+	const admin = auth.role?.toLowerCase() === "admin";
+	const { name, title } = splitStaffTitle(row.name);
+	return (
+		<div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+			<Badge variant="outline" className="border-amber-500/50 font-normal">
+				{exact ? "Several staff share this name" : "No match found"}
+			</Badge>
+			{similar > 0 && !exact && (
+				<span className="text-muted-foreground">
+					{similar} possible {similar === 1 ? "match" : "matches"} in Review row
+				</span>
+			)}
+			{admin && !exact && name && (
+				<Button
+					size="sm"
+					variant="outline"
+					className="h-8"
+					disabled={pending}
+					onClick={async () => {
+						setPending(true);
+						setError(undefined);
+						try {
+							const staff =
+								await review.client.staff.createImportProfile.mutate({
+									name,
+									title: title || undefined,
+								});
+							review.decideMany(
+								unlinked.map((other) => other.id),
+								{ counterpartyId: staff.id },
+							);
+						} catch (cause) {
+							setError(
+								errorText(cause, "The staff profile could not be created."),
+							);
+						} finally {
+							setPending(false);
+						}
+					}}
+				>
+					{pending
+						? "Adding…"
+						: unlinked.length > 1
+							? `Add staff (${unlinked.length} rows)`
+							: "Add staff"}
+				</Button>
+			)}
+			{error && (
+				<p role="alert" className="basis-full text-destructive text-xs">
+					{error}
+				</p>
+			)}
 		</div>
 	);
 }

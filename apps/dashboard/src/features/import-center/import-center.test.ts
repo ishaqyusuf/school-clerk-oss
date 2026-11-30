@@ -1,5 +1,10 @@
 import { expect, test } from "bun:test";
-import { getPaymentGroups, type ImportDraft, splitStudentName } from "./model";
+import {
+	getPaymentGroups,
+	type ImportDraft,
+	splitStaffTitle,
+	splitStudentName,
+} from "./model";
 import { parseImportFile } from "./parse.server";
 
 const csv = (rows: string) => new TextEncoder().encode(rows.trim());
@@ -137,5 +142,17 @@ test("keeps Arabic compound names together when splitting a student name", () =>
 	expect(splitStudentName("محمد ناصر عبد القادر")).toEqual({
 		name: "محمد",
 		surname: "ناصر عبد القادر",
+	});
+});
+
+test("moves a leading title out of a staff name", () => {
+	expect(splitStaffTitle("أ. محمد")).toEqual({ title: "أ.", name: "محمد" });
+	expect(splitStaffTitle("Mallam Musa Ali")).toEqual({
+		title: "Mallam",
+		name: "Musa Ali",
+	});
+	expect(splitStaffTitle("Ishaq Yusuf")).toEqual({
+		title: "",
+		name: "Ishaq Yusuf",
 	});
 });

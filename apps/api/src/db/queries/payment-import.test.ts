@@ -1,6 +1,7 @@
 import { configuredTestSchool } from "../../test-helpers/module-scope";
 import { describe, expect, test } from "bun:test";
 import {
+	candidateScore,
 	processFinancePaymentImportJob,
 	retryPaymentImportJob,
 	startPaymentImportJob,
@@ -791,5 +792,15 @@ describe("payment import batch undo", () => {
 		await expect(
 			undoPaymentImportJob(baseContext(db), { jobId: job.id }),
 		).rejects.toThrow("undo window for row 3");
+	});
+});
+
+describe("name matching", () => {
+	test("ignores titles and suggests cross-script spellings", () => {
+		expect(candidateScore("أ. محمد", "محمد")).toBe(100);
+		expect(candidateScore("Mallam Musa", "Musa")).toBe(100);
+		// A suggestion to confirm, never an automatic match.
+		expect(candidateScore("أ. مبارك", "Mubarak Aladodo")).toBe(78);
+		expect(candidateScore("أ. محمد", "Mubarak Aladodo")).toBeLessThan(55);
 	});
 });

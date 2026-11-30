@@ -42,7 +42,7 @@ import {
 	termLabel,
 } from "./model";
 import { CheckField } from "./choice-select";
-import { AccountNeeds, StudentMatch } from "./quick-actions";
+import { AccountNeeds, StaffMatch, StudentMatch } from "./quick-actions";
 import { RowInspector } from "./row-inspector";
 import { type ImportReview, useImportReview } from "./use-import-review";
 
@@ -608,6 +608,11 @@ function ImportTable({
 															</p>
 														)}
 														<StudentMatch
+															row={row}
+															draft={draft}
+															review={review}
+														/>
+														<StaffMatch
 															row={row}
 															draft={draft}
 															review={review}

@@ -258,3 +258,15 @@ export const accountDefaults = {
 	UNIFORM: { name: "Uniform", accountType: "CREDIT", label: "uniform" },
 	WAGE: { name: "Salaries & Wages", accountType: "DEBIT", label: "salary" },
 } as const;
+
+const titlePattern =
+	/^(أ\.|ا\.|الأستاذة?|الاستاذة?|أستاذة?|استاذة?|الشيخ|شيخ|Mr\.?|Mrs\.?|Ms\.?|Mallam|Malam|Ustaz|Ustadh|Alhaji|Sheikh)\s+/i;
+
+/** Splits a leading title such as "أ." from a staff name. */
+export function splitStaffTitle(full: string) {
+	const trimmed = full.normalize("NFKC").trim();
+	const match = trimmed.match(titlePattern);
+	return match
+		? { title: match[1] ?? "", name: trimmed.slice(match[0].length).trim() }
+		: { title: "", name: trimmed };
+}
