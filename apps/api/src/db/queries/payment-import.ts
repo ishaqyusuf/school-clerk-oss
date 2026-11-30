@@ -143,7 +143,15 @@ function levenshteinDistance(left: string, right: string) {
 	return previous[right.length] ?? Math.max(left.length, right.length);
 }
 
-function candidateScore(source: string, candidate: string) {
+/** "Class department", without repeating a department named like its class. */
+function classLabel(...parts: Array<string | null | undefined>) {
+	const unique = [
+		...new Set(parts.map((part) => part?.trim()).filter(Boolean)),
+	] as string[];
+	return unique.join(" ") || null;
+}
+
+export function candidateScore(source: string, candidate: string) {
 	const normalizedSource = normalizeArabic(source);
 	const normalizedCandidate = normalizeArabic(candidate);
 	if (!normalizedSource || !normalizedCandidate) return 0;
@@ -512,20 +520,16 @@ export async function verifyPaymentImport(
 							ctx.profile.studentNameFormat as StudentNameFormat,
 						),
 						detail: termForm?.classroomDepartment
-							? [
+							? (classLabel(
 									termForm.classroomDepartment.classRoom?.name,
 									termForm.classroomDepartment.departmentName,
-								]
-									.filter(Boolean)
-									.join(" ")
+								) ?? "")
 							: "No term sheet in selected term",
 						currentClass: currentForm?.classroomDepartment
-							? [
+							? (classLabel(
 									currentForm.classroomDepartment.classRoom?.name,
 									currentForm.classroomDepartment.departmentName,
-								]
-									.filter(Boolean)
-									.join(" ")
+								) ?? "")
 							: null,
 						currentClassroomDepartmentId:
 							currentForm?.classroomDepartmentId ?? null,

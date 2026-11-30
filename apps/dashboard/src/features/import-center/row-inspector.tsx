@@ -6,8 +6,15 @@ import {
 } from "@/components/assistant/assistant-classroom-picker";
 import { useAuth } from "@/hooks/use-auth";
 import { Button } from "@school-clerk/ui/button";
+import {
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuItem,
+	DropdownMenuTrigger,
+} from "@school-clerk/ui/dropdown-menu";
 import { Input } from "@school-clerk/ui/input";
 import { useQuery } from "@tanstack/react-query";
+import { Merge, MoreHorizontal } from "lucide-react";
 import {
 	cloneElement,
 	useEffect,
@@ -23,6 +30,7 @@ import {
 	payableLabel,
 	termLabel,
 } from "./model";
+import { MergeStudents } from "./merge-students";
 import type { ImportReview } from "./use-import-review";
 import { CheckField, ChoiceSelect } from "./choice-select";
 
@@ -74,6 +82,7 @@ function ProfileOptions({
 	onSelect,
 	onCreate,
 	canCreate,
+	onMerge,
 }: {
 	candidates: Candidate[];
 	directory: Candidate[];
@@ -81,6 +90,8 @@ function ProfileOptions({
 	onSelect: (id: string) => void;
 	onCreate: () => void;
 	canCreate: boolean;
+	/** Present only for students when the user may merge records. */
+	onMerge?: (id: string) => void;
 }) {
 	const [search, setSearch] = useState("");
 	const query = search.trim().toLocaleLowerCase();
@@ -114,23 +125,48 @@ function ProfileOptions({
 			/>
 			<div className="flex snap-x gap-2 overflow-x-auto pb-2 lg:grid lg:grid-cols-1">
 				{choices.map((candidate) => (
-					<Button
+					<div
 						key={candidate.id}
-						type="button"
-						variant={selected === candidate.id ? "secondary" : "outline"}
-						className="h-auto w-48 shrink-0 snap-start justify-start p-2 text-left whitespace-normal lg:w-full"
-						aria-pressed={selected === candidate.id}
-						onClick={() => onSelect(candidate.id)}
+						className="relative w-48 shrink-0 snap-start lg:w-full"
 					>
-						<span className="min-w-0">
-							<span className="block font-semibold" dir="auto">
-								{candidate.name}
+						<Button
+							type="button"
+							variant={selected === candidate.id ? "secondary" : "outline"}
+							className={`h-auto w-full justify-start p-2 text-left whitespace-normal${onMerge ? " pr-9" : ""}`}
+							aria-pressed={selected === candidate.id}
+							onClick={() => onSelect(candidate.id)}
+						>
+							<span className="min-w-0">
+								<span className="block font-semibold" dir="auto">
+									{candidate.name}
+								</span>
+								<span className="block text-muted-foreground text-xs">
+									{candidate.detail} · {candidate.id.slice(-6)}
+								</span>
 							</span>
-							<span className="block text-muted-foreground text-xs">
-								{candidate.detail} · {candidate.id.slice(-6)}
-							</span>
-						</span>
-					</Button>
+						</Button>
+						{onMerge && (
+							<DropdownMenu>
+								<DropdownMenuTrigger asChild>
+									<Button
+										type="button"
+										variant="ghost"
+										size="icon"
+										className="absolute top-1 right-1 size-7"
+										aria-label={`More actions for ${candidate.name}`}
+									>
+										<MoreHorizontal className="size-4" />
+									</Button>
+								</DropdownMenuTrigger>
+								<DropdownMenuContent align="end">
+									<DropdownMenuItem onSelect={() => onMerge(candidate.id)}>
+										<Merge className="size-4" />
+										Merge duplicates…
+									</DropdownMenuItem>
+								</DropdownMenuContent>
+							</DropdownMenu>
+						)}
+					</div>
 				))}
 				{!choices.length && (
 					<p className="text-muted-foreground text-sm">No matching profiles.</p>
@@ -450,6 +486,10 @@ export function RowInspector({
 	const isStudent =
 		row.category === "Students" || row.category === "Student payments";
 	const admin = auth.role?.toLowerCase() === "admin";
+	const canMerge = ["admin", "registrar"].includes(
+		auth.role?.toLowerCase() ?? "",
+	);
+	const [mergeId, setMergeId] = useState<string>();
 	const editable =
 		lifecycle.status !== "Imported" &&
 		lifecycle.status !== "Importing" &&
@@ -661,6 +701,19 @@ export function RowInspector({
 						admin && (!isStudent || (now && (isProfile || scope?.fee === now))),
 					)}
 					onCreate={() => setCreate((value) => !value)}
+					onMerge={isStudent && canMerge ? setMergeId : undefined}
+				/>
+			)}
+			{mergeId && (
+				<MergeStudents
+					studentId={mergeId}
+					open={Boolean(mergeId)}
+					onOpenChange={(open) => {
+						if (!open) setMergeId(undefined);
+					}}
+					onMerged={(primaryId, mergedIds) =>
+						review.remapPerson(mergedIds, primaryId)
+					}
 				/>
 			)}
 			{isProfile && profileMatch.isError && (

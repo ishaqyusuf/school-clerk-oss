@@ -218,6 +218,21 @@ export function useImportReview(
 		});
 	}
 
+	// After a merge, rows linked to a retired copy follow the kept record.
+	function remapPerson(fromIds: string[], toId: string) {
+		updateDraft((previous) => {
+			const decisions = { ...previous.decisions };
+			for (const [id, decision] of Object.entries(decisions))
+				if (
+					decision.counterpartyId &&
+					fromIds.includes(decision.counterpartyId)
+				)
+					decisions[id] = { ...decision, counterpartyId: toId };
+			return { ...previous, decisions };
+		});
+		retry();
+	}
+
 	function mapRow(row: ImportRow) {
 		updateDraft((previous) => ({
 			...previous,
@@ -330,6 +345,7 @@ export function useImportReview(
 		rowState,
 		decide,
 		decideMany,
+		remapPerson,
 		mapRow,
 		start,
 		starting,

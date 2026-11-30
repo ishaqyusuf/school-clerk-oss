@@ -654,7 +654,7 @@ export async function previewStudentDuplicateMerge(
   };
 }
 
-async function mergeNotificationContacts(
+export async function mergeNotificationContacts(
   tx: Pick<Database, "notificationContact" | "notificationRecipient">,
   input: {
     schoolProfileId: string;

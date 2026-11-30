@@ -48,6 +48,13 @@ import {
   previewStudentDuplicateMerge,
   mergeStudentDuplicates,
 } from "../../db/queries/student-duplicates";
+import {
+  findStudentMergeCandidates,
+  mergeStudentProfiles,
+  previewStudentProfileMerge,
+  studentMergeCandidatesSchema,
+  studentProfileMergeSchema,
+} from "../../db/queries/student-profile-merge";
 import { getStudentOverviewSchema } from "../schemas/schemas";
 import { getStudentsSchema } from "../schemas/students";
 import { studentsOverview, studentAcademicsOverview } from "@api/db/queries/students.overview";
@@ -77,6 +84,7 @@ import {
   withdrawStudentSchema,
 } from "@school-clerk/utils/student-withdrawal";
 const studentProcedure = moduleProcedure(["STUDENT_MANAGEMENT"]);
+const studentMergeProcedure = moduleProcedure(["STUDENT_MANAGEMENT"], { roles: ["Admin", "Registrar"] });
 const studentAcademicProcedure = moduleProcedure(["STUDENT_MANAGEMENT", "ACADEMIC_PROGRAMS"], { roles: ["Admin", "Registrar"] });
 const studentAdmissionProcedure = moduleProcedure(["STUDENT_MANAGEMENT", "ACADEMIC_PROGRAMS", "BILLING_FINANCE"], { roles: ["Admin", "Registrar"] });
 
@@ -200,6 +208,21 @@ export const studentsRouter = createTRPCRouter({
     .input(studentDuplicateMergePreviewSchema)
     .mutation(async (props) => {
       return mergeStudentDuplicates(props.ctx, props.input);
+    }),
+  mergeCandidates: studentMergeProcedure
+    .input(studentMergeCandidatesSchema)
+    .query(async (props) => {
+      return findStudentMergeCandidates(props.ctx, props.input);
+    }),
+  previewProfileMerge: studentMergeProcedure
+    .input(studentProfileMergeSchema)
+    .query(async (props) => {
+      return previewStudentProfileMerge(props.ctx, props.input);
+    }),
+  mergeProfiles: studentMergeProcedure
+    .input(studentProfileMergeSchema)
+    .mutation(async (props) => {
+      return mergeStudentProfiles(props.ctx, props.input);
     }),
   academicsOverview: studentAcademicProcedure
     .input(getStudentOverviewSchema)
