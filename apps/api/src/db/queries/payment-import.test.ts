@@ -744,8 +744,15 @@ describe("payment import batch undo", () => {
 			payload: { amount: 5000, reviewLedger: true },
 		}));
 		const cancelled: string[] = [];
+		const activities: any[] = [];
 		const tx: any = {
 			$queryRaw: async () => [],
+			activity: {
+				create: async ({ data }: any) => {
+					activities.push(data);
+					return {};
+				},
+			},
 			financePaymentImportJob: {
 				findFirst: async () => job,
 				update: async ({ data }: any) => Object.assign(job, data),
@@ -772,11 +779,14 @@ describe("payment import batch undo", () => {
 				return callback(tx);
 			},
 		};
-		return { db, job, rows, cancelled };
+		return { db, job, rows, cancelled, activities };
 	}
 
 	test("reverses every imported row in one transaction", async () => {
-		const { db, job, rows, cancelled } = undoDb([new Date(), new Date()]);
+		const { db, job, rows, cancelled, activities } = undoDb([
+			new Date(),
+			new Date(),
+		]);
 		const result = await undoPaymentImportJob(baseContext(db), {
 			jobId: job.id,
 		});
@@ -784,6 +794,12 @@ describe("payment import batch undo", () => {
 		expect(cancelled.sort()).toEqual(["charge-1", "charge-2"]);
 		expect(rows.every((row) => row.status === "SKIPPED")).toBe(true);
 		expect(job.importedRows).toBe(0);
+		expect(activities).toHaveLength(1);
+		expect(activities[0]).toMatchObject({
+			type: "finance_payment_import_undone",
+			subjectId: job.id,
+			meta: { undoneRows: 2, amount: 10000 },
+		});
 	});
 
 	test("still undoes a batch hours later while the ledger is open", async () => {

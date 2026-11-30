@@ -1268,6 +1268,43 @@ async function undoImportedRowInTransaction(
 	});
 }
 
+/** Audit entry for reversed import rows, written in the undo transaction. */
+async function recordImportUndo(
+	tx: ImportTransaction,
+	ctx: TRPCContext,
+	input: {
+		jobId: string;
+		schoolProfileId: string;
+		userId: string;
+		rows: PaymentImportJobRowRecord[];
+	},
+) {
+	const amount = input.rows.reduce(
+		(sum, row) =>
+			sum + toNumber((row.payload as PersistedPaymentImportRow).amount),
+		0,
+	);
+	await tx.activity.create({
+		data: {
+			schoolProfileId: input.schoolProfileId,
+			userId: input.userId,
+			author: ctx.currentUser?.name ?? "System",
+			source: "user",
+			type: "finance_payment_import_undone",
+			title: "Payment import undone",
+			description: `${input.rows.length} imported payment ${input.rows.length === 1 ? "row" : "rows"} reversed (${amount.toLocaleString("en-NG")}).`,
+			meta: {
+				jobId: input.jobId,
+				undoneRows: input.rows.length,
+				amount,
+				lineNumbers: input.rows.map((row) => row.lineNumber),
+			},
+			subjectType: "import",
+			subjectId: input.jobId,
+		},
+	});
+}
+
 function undoActor(ctx: TRPCContext) {
 	requireFinanceWriteAccess(ctx);
 	const schoolProfileId = ctx.profile.schoolId;
@@ -1309,6 +1346,12 @@ export async function undoPaymentImportRow(
 			reason: "Import row undone",
 		});
 		await summarizePaymentImportJob(tx, job);
+		await recordImportUndo(tx, ctx, {
+			jobId: job.id,
+			schoolProfileId,
+			userId,
+			rows: [row],
+		});
 		return { success: true, undoneRows: 1 };
 	}, undoTransactionOptions);
 }
@@ -1347,7 +1390,12 @@ export async function undoPaymentImportJob(
 				reason: "Import batch undone",
 			});
 		await summarizePaymentImportJob(tx, job);
-		// Each reversed payment records its own cancellation; row receipts keep the batch reason.
+		await recordImportUndo(tx, ctx, {
+			jobId: job.id,
+			schoolProfileId,
+			userId,
+			rows,
+		});
 		return { success: true, undoneRows: rows.length };
 	}, undoTransactionOptions);
 	return result;

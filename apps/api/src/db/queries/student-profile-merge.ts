@@ -463,6 +463,35 @@ export async function mergeStudentProfiles(
 					data: { deletedAt: new Date(deletedAt.getTime() + index * 1_000) },
 				});
 
+			await tx.activity.create({
+				data: {
+					schoolProfileId,
+					userId: ctx.currentUser?.id ?? "system",
+					author: ctx.currentUser?.name ?? "System",
+					source: "user",
+					type: "student_profiles_merged",
+					title: "Student records merged",
+					description: `${preview.duplicates.map((duplicate) => duplicate.name).join(", ")} merged into ${primary.name}.`,
+					meta: {
+						primaryStudentId: primary.id,
+						primaryName: primary.name,
+						mergedStudents: preview.duplicates.map((duplicate) => ({
+							id: duplicate.id,
+							name: duplicate.name,
+						})),
+						moves: preview.moves,
+						archive: preview.archive,
+						keptTermForms: preview.sharedTerms.map((term) => ({
+							sessionTermId: term.sessionTermId,
+							kept: term.keepTermFormId,
+							archived: term.removed.map((sheet) => sheet.termFormId),
+						})),
+					},
+					subjectType: "student",
+					subjectId: primary.id,
+				},
+			});
+
 			return {
 				success: true,
 				primaryStudentId: primary.id,

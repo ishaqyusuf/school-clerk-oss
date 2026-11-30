@@ -180,6 +180,8 @@ enum ActivityType {
   finance_payment_import_completed
   finance_payment_import_retried
   finance_payment_import_row_failed
+  finance_payment_import_undone
+  student_profiles_merged
 
   student_term_created
   student_term_cancelled
@@ -1182,6 +1184,23 @@ model Posts {
     name      String
     createdAt DateTime  @default(now()) @db.Timestamp(0)
     deletedAt DateTime?
+}
+
+// ---- import-draft.prisma ----
+/// An Import Center review saved on the server, so a reviewer can resume it
+/// on another device. One open draft per school and user; the payload is the
+/// dashboard's ImportDraft (source rows, decisions, selection). ADR-0102.
+model ImportDraft {
+  id              String    @id
+  schoolProfileId String
+  userId          String
+  name            String
+  payload         Json
+  createdAt       DateTime  @default(now()) @db.Timestamp(0)
+  updatedAt       DateTime  @updatedAt
+  deletedAt       DateTime? @db.Timestamp(0)
+
+  @@index([schoolProfileId, userId, deletedAt, updatedAt])
 }
 
 // ---- website.prisma ----

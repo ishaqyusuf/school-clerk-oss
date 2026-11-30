@@ -36,6 +36,8 @@ export const ACTIVITY_TYPES = [
 	"finance_payment_import_completed",
 	"finance_payment_import_retried",
 	"finance_payment_import_row_failed",
+	"finance_payment_import_undone",
+	"student_profiles_merged",
 	"student_term_created",
 	"student_term_cancelled",
 	"student_withdrawn",

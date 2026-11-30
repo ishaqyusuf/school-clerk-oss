@@ -164,6 +164,12 @@ describe("student profile merge", () => {
 				},
 			},
 			notificationContact: { findMany: async () => [] },
+			activity: {
+				create: async ({ data }: any) => {
+					calls.push(["activity", data]);
+					return {};
+				},
+			},
 		};
 		for (const model of models)
 			tx[model] = {
@@ -191,6 +197,10 @@ describe("student profile merge", () => {
 		expect(
 			calls.find(([model]) => model === "students.update")?.[1].where,
 		).toEqual({ id: "b" });
+		expect(calls.find(([model]) => model === "activity")?.[1]).toMatchObject({
+			type: "student_profiles_merged",
+			subjectId: "a",
+		});
 	});
 });
 
@@ -207,6 +217,12 @@ describe("student profile merge with a shared term", () => {
 				update: async () => ({}),
 			},
 			notificationContact: { findMany: async () => [] },
+			activity: {
+				create: async ({ data }: any) => {
+					calls.push(["activity", data]);
+					return {};
+				},
+			},
 		};
 		for (const model of [
 			"studentTermForm",

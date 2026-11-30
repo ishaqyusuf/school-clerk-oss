@@ -710,6 +710,21 @@ const definitions: Record<ActivityTypeName, Definition> = {
 		modules: STUDENT_FINANCE_MODULES,
 		roles: FINANCE_ROLES,
 	},
+	finance_payment_import_undone: {
+		label: "Payment import undone",
+		category: "finance",
+		tone: "amber",
+		icon: "undo-2",
+		modules: STUDENT_FINANCE_MODULES,
+		roles: FINANCE_ROLES,
+	},
+	student_profiles_merged: {
+		label: "Student records merged",
+		category: "students",
+		tone: "amber",
+		icon: "merge",
+		modules: ["STUDENT_MANAGEMENT"],
+	},
 	finance_payment_import_row_failed: {
 		label: "Payment import row failed",
 		category: "finance",
