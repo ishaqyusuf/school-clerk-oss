@@ -679,7 +679,7 @@ export function buildAccountTools(
 		}),
 		preparePaymentCorrection: tool({
 			description:
-				"Find a recorded student fee payment or staff salary payment and open a correction review. Use for a wrong amount (amount = what was recorded, newAmount = what it should be), a wrong date (date = recorded date, newDate = right date), or a duplicate or mistaken payment to cancel (change reverse, with reason). Pass the recorded amount and date when the user states them, as YYYY-MM-DD. Never edits the ledger: approval reverses the original entry and posts a corrected one. If several payments match, the operator chooses one. This only prepares a draft.",
+				"Find a recorded student fee payment or staff salary payment and open a correction review. Use for a wrong amount (amount = what was recorded, newAmount = what it should be), a wrong date (date = recorded date, newDate = right date), or a duplicate or mistaken payment to cancel (change reverse, with reason). Pass the recorded amount and date when the user states them, as YYYY-MM-DD. Never edits the ledger: approval reverses the original entry and posts a corrected one. If several payments match, the review lists them all: tell the user to choose one in the review instead of asking them to pick in chat. This only prepares a draft.",
 			inputSchema: paymentCorrectionDraft,
 			execute: async (raw) => {
 				await assertAccess("preparePaymentCorrection");

@@ -19,7 +19,7 @@ import type { TRPCContext } from "../trpc/init";
 import type { AssistantActor } from "./actor";
 
 /*
- * Assistant payment corrections (ADR-0103). The ledger is never edited in
+ * Assistant payment corrections (ADR-0104). The ledger is never edited in
  * place: a reversal cancels the original payment through the canonical
  * finance service, and a correction then posts a new payment on the same
  * charge, collected-in term, method and reference with the corrected amount
