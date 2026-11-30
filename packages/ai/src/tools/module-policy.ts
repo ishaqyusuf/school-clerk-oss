@@ -19,6 +19,7 @@ const toolPolicies = {
   prepareStudentCorrection: { capability: "students.enrollment", modules: ["STUDENT_MANAGEMENT"] },
   readSchoolCollections: { capability: "finance.read", modules: ["BILLING_FINANCE"] },
   preparePaymentCorrection: { capability: "finance.write", modules: ["BILLING_FINANCE"] },
+  readOutstandingFees: { capability: "finance.read", modules: ["STUDENT_MANAGEMENT", "BILLING_FINANCE"] },
   prepareGuardianMessages: { capability: "finance.write", modules: ["STUDENT_MANAGEMENT", "BILLING_FINANCE"] },
   searchStudents: { capability: "students.read", modules: ["STUDENT_MANAGEMENT", "ACADEMIC_PROGRAMS"],
 	},
@@ -41,9 +42,9 @@ const toolPolicies = {
   recordInventoryIssuance: { capability: "inventory.write", modules: ["INVENTORY_ASSETS"],
 	},
   searchStaffMembers: { capability: "staff.read", modules: ["STAFF_MANAGEMENT", "ACADEMIC_PROGRAMS", "ATTENDANCE"],
+		roles: ["Admin", "HR"],
 	},
   getTeacherWorkspaceSummary: { capability: "staff.read", modules: ["STAFF_MANAGEMENT", "ASSESSMENT_AND_EXAMS", "ATTENDANCE"],
-		roles: ["Admin", "HR"],
 	},
   prepareClassAttendance: { capability: "attendance.write", modules: ["ATTENDANCE"] },
   getStudentAttendanceHistory: { capability: "attendance.read", modules: ["ATTENDANCE"],
@@ -52,9 +53,9 @@ const toolPolicies = {
 	},
   searchGuardians: { capability: "parents.read", modules: ["PARENT_PORTAL"] },
 } satisfies Record<string, ToolPolicy>;
+const toolPolicyMap: Record<string, ToolPolicy> = toolPolicies;
 
 export function getSchoolAiToolPolicy(toolName: string): ToolPolicy | null {
-const toolPolicyMap: Record<string, ToolPolicy> = toolPolicies;
   if (!Object.hasOwn(toolPolicies, toolName)) return null;
   return toolPolicyMap[toolName] ?? null;
 }
@@ -63,13 +64,13 @@ export function canUseSchoolAiTool(
   toolName: string,
   access: ResolvedModuleAccess,
   capabilities: readonly AiCapabilityKey[],
+  role?: string | null,
 ) {
   const policy = getSchoolAiToolPolicy(toolName);
-  role?: string | null,
-  return Boolean(policy && capabilities.includes(policy.capability) &&
-    canAccessModules(access, ["AI_ASSISTANT", ...policy.modules]));
   if (policy?.roles && role !== undefined && !(role && policy.roles.includes(role)))
     return false;
+  return Boolean(policy && capabilities.includes(policy.capability) &&
+    canAccessModules(access, ["AI_ASSISTANT", ...policy.modules]));
 }
 
 export function hasSchoolAiCapabilityModules(capability: AiCapabilityKey, access: ResolvedModuleAccess) {

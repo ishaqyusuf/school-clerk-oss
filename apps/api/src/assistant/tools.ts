@@ -26,6 +26,9 @@ import type { TRPCContext } from "../trpc/init";
 import { resolveAssistantActor, type AssistantActor } from "./actor";
 import { buildAccountTools } from "./account-tools";
 import { buildAttendanceTools } from "./attendance-draft";
+import { buildGuardianMessageTools } from "./guardian-messages";
+import { assertProposalInRoleScope } from "./role-scope";
+import { buildRoleTools } from "./role-tools";
 import { recordFinancePaymentInTransaction } from "../db/queries/finance";
 import { recordStudentPaymentReceivedActivity } from "../db/queries/finance-activity";
 import { getAssistantTeacherWorkspace } from "@school-clerk/db/assistant";
@@ -318,11 +321,11 @@ export async function buildAssistantTools(
 					expiresAt: { gt: new Date() },
 				},
 			});
+			if (proposal)
+				assertProposalInRoleScope(fresh, proposal.toolName, proposal.payload);
 			if (
 				!proposal ||
 				proposal.token !== input.token ||
-			if (proposal)
-				assertProposalInRoleScope(fresh, proposal.toolName, proposal.payload);
 				proposal.sessionId !== actor.sessionId ||
 				proposal.termId !== actor.termId
 			)
@@ -569,11 +572,11 @@ export async function buildAssistantTools(
 			},
 		};
 	}
-	return {
-		tools: { ...wrapped, ...buildAccountTools(ctx, actor, conversationId, runId, assertAccess, attachmentIds), ...buildAttendanceTools(ctx, actor, conversationId, runId, assertAccess) },
-		rawTools: tools, assertAccess, context, deps,
 	// Read-only note for requests outside the actor's role.
 	Object.assign(wrapped, buildRoleTools(actor));
+	return {
+		tools: { ...wrapped, ...buildAccountTools(ctx, actor, conversationId, runId, assertAccess, attachmentIds), ...buildAttendanceTools(ctx, actor, conversationId, runId, assertAccess), ...buildGuardianMessageTools(ctx, actor, conversationId, runId, assertAccess) },
+		rawTools: tools, assertAccess, context, deps,
 	};
 }
 export function proposalSummary(
