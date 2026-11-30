@@ -87,3 +87,18 @@ Teacher Example,2026-02-30,1000,wages,pending confirmation
 	});
 	expect(file.rows[0]?.source.fields).toContainEqual(["date", "2026-02-30", 2]);
 });
+
+test("recognizes admission form fee types", async () => {
+	const file = await parseImportFile(
+		"forms.csv",
+		csv(`
+student name,fee type,amount,payment date
+Learner One,Admission form,1000,2026-05-02
+Learner Two,Form,1000,2026-05-02
+`),
+	);
+	expect(file.rows.map((row) => row.type)).toEqual([
+		"ENTRANCE_FORM",
+		"ENTRANCE_FORM",
+	]);
+});
