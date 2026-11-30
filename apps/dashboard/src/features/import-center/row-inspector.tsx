@@ -31,6 +31,7 @@ import {
 	termLabel,
 } from "./model";
 import { MergeStudents } from "./merge-students";
+import { SplitRow } from "./split-row";
 import type { ImportReview } from "./use-import-review";
 import { CheckField, ChoiceSelect } from "./choice-select";
 
@@ -609,6 +610,19 @@ export function RowInspector({
 							row.amount === null ||
 							row.statusNeedsReview))) && (
 					<MapFinanceRow row={row} onMap={review.mapRow} />
+				)}
+			{editable &&
+				!receipt &&
+				row.amount !== null &&
+				(row.category === "Unmapped rows" ||
+					row.category === "Student payments") && (
+					<SplitRow
+						row={row}
+						onSplit={(parts, type) => {
+							review.splitRow(row, parts, type);
+							onClose();
+						}}
+					/>
 				)}
 			{isFinance && (
 				<div className="grid grid-cols-2 gap-2 text-sm">

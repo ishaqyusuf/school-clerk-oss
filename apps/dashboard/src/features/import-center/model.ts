@@ -270,3 +270,49 @@ export function splitStaffTitle(full: string) {
 		? { title: match[1] ?? "", name: trimmed.slice(match[0].length).trim() }
 		: { title: "", name: trimmed };
 }
+
+/** Builds the per-student rows that replace one shared receipt. */
+export function splitImportRow(
+	draft: ImportDraft,
+	row: ImportRow,
+	parts: Array<{ name: string; amount: number }>,
+	type: NonNullable<ImportRow["type"]>,
+): ImportDraft {
+	const lastLine = Math.max(...draft.rows.map((other) => other.lineNumber));
+	const created: ImportRow[] = parts.map((part, index) => ({
+		...row,
+		id: `${row.id}/${index + 1}`,
+		lineNumber: lastLine + index + 1,
+		category: "Student payments",
+		name: part.name.trim(),
+		amount: part.amount,
+		type,
+		payable: false,
+		statusNeedsReview: false,
+		dependency: null,
+		// Parts of one receipt are not duplicates of each other.
+		bankReference: null,
+		source: {
+			...row.source,
+			note: [
+				row.source.note,
+				`Part ${index + 1} of ${parts.length} of ${row.id}.`,
+			]
+				.filter(Boolean)
+				.join(" "),
+		},
+	}));
+	const at = draft.rows.findIndex((other) => other.id === row.id);
+	return {
+		...draft,
+		rows: [
+			...draft.rows.slice(0, at + 1),
+			...created,
+			...draft.rows.slice(at + 1),
+		],
+		decisions: {
+			...draft.decisions,
+			[row.id]: { ...draft.decisions[row.id], skipped: true },
+		},
+	};
+}

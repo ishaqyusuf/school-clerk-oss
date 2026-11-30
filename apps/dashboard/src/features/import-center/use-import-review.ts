@@ -5,6 +5,7 @@ import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
 	getPaymentGroups,
+	splitImportRow,
 	type Decision,
 	type ImportDraft,
 	type ImportRow,
@@ -233,6 +234,14 @@ export function useImportReview(
 		retry();
 	}
 
+	function splitRow(
+		row: ImportRow,
+		parts: Array<{ name: string; amount: number }>,
+		type: NonNullable<ImportRow["type"]>,
+	) {
+		updateDraft((previous) => splitImportRow(previous, row, parts, type));
+	}
+
 	function mapRow(row: ImportRow) {
 		updateDraft((previous) => ({
 			...previous,
@@ -346,6 +355,7 @@ export function useImportReview(
 		decide,
 		decideMany,
 		remapPerson,
+		splitRow,
 		mapRow,
 		start,
 		starting,

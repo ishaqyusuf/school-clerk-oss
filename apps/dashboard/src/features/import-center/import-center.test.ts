@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import {
 	getPaymentGroups,
 	type ImportDraft,
+	splitImportRow,
 	splitStaffTitle,
 	splitStudentName,
 } from "./model";
@@ -154,5 +155,44 @@ test("moves a leading title out of a staff name", () => {
 	expect(splitStaffTitle("Ishaq Yusuf")).toEqual({
 		title: "",
 		name: "Ishaq Yusuf",
+	});
+});
+
+test("splits a family receipt into rows that add up to it", async () => {
+	const file = await parseImportFile(
+		"family.csv",
+		csv(`
+student name,fee type,amount,payment date
+عبد القيوم عبد الغني وأخواه,Tuition,9000,2026-07-18
+`),
+	);
+	const draft: ImportDraft = {
+		...file,
+		id: "d",
+		entry: "Import",
+		decisions: {},
+		jobs: {},
+	};
+	const source = draft.rows[0];
+	if (!source) throw new Error("missing row");
+	const next = splitImportRow(
+		draft,
+		source,
+		[
+			{ name: "عبد القيوم عبد الغني", amount: 3000 },
+			{ name: "أخ أول", amount: 3000 },
+			{ name: "أخ ثان", amount: 3000 },
+		],
+		"SCHOOL_FEE",
+	);
+	expect(next.rows).toHaveLength(4);
+	expect(next.decisions[source.id]?.skipped).toBe(true);
+	const parts = next.rows.slice(1);
+	expect(parts.map((row) => row.amount)).toEqual([3000, 3000, 3000]);
+	expect(new Set(next.rows.map((row) => row.lineNumber)).size).toBe(4);
+	expect(parts[0]).toMatchObject({
+		category: "Student payments",
+		date: "2026-07-18",
+		type: "SCHOOL_FEE",
 	});
 });
