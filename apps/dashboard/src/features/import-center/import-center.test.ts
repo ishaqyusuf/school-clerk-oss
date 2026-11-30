@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { getPaymentGroups, type ImportDraft } from "./model";
+import { getPaymentGroups, type ImportDraft, splitStudentName } from "./model";
 import { parseImportFile } from "./parse.server";
 
 const csv = (rows: string) => new TextEncoder().encode(rows.trim());
@@ -20,8 +20,20 @@ student_name,transaction_date,date_recorded,fee_type,amount_ngn,fee_period,colle
 		jobs: {},
 	};
 	const terms = [
-		{ id: "current", title: "Second term", session: "2026", draft: false },
-		{ id: "previous", title: "First term", session: "2026", draft: false },
+		{
+			id: "current",
+			title: "Second term",
+			session: "2026",
+			sessionId: "s-2026",
+			draft: false,
+		},
+		{
+			id: "previous",
+			title: "First term",
+			session: "2026",
+			sessionId: "s-2026",
+			draft: false,
+		},
 	];
 	const [group] = getPaymentGroups(draft, terms, "current").groups.values();
 	expect(group).toMatchObject({
@@ -55,7 +67,13 @@ w1,,Teacher Example,WAGE,5000,,unpaid
 		jobs: {},
 	};
 	const terms = [
-		{ id: "current", title: "Current", session: "2026", draft: false },
+		{
+			id: "current",
+			title: "Current",
+			session: "2026",
+			sessionId: "s-2026",
+			draft: false,
+		},
 	];
 	const blocked = getPaymentGroups(draft, terms, "current");
 	expect(blocked.scopes.get("p1")?.problem).toContain("linked profile");
@@ -101,4 +119,23 @@ Learner Two,Form,1000,2026-05-02
 		"ENTRANCE_FORM",
 		"ENTRANCE_FORM",
 	]);
+});
+
+test("keeps Arabic compound names together when splitting a student name", () => {
+	expect(splitStudentName("عبد السلام إسماعيل")).toEqual({
+		name: "عبد السلام",
+		surname: "إسماعيل",
+	});
+	expect(splitStudentName("أمة الله مفتاح")).toEqual({
+		name: "أمة الله",
+		surname: "مفتاح",
+	});
+	expect(splitStudentName("صلاح الدين")).toEqual({
+		name: "صلاح الدين",
+		surname: "",
+	});
+	expect(splitStudentName("محمد ناصر عبد القادر")).toEqual({
+		name: "محمد",
+		surname: "ناصر عبد القادر",
+	});
 });

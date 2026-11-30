@@ -49,6 +49,9 @@ type PaymentImportCandidate = {
 	name: string;
 	detail: string | null;
 	score: number;
+	/** Class in the current workspace term, or null when not enrolled there. */
+	currentClass: string | null;
+	currentClassroomDepartmentId: string | null;
 	studentTermFormId: string | null;
 	classroomDepartmentId: string | null;
 	studentGender: "Male" | "Female" | null;
@@ -292,6 +295,7 @@ export async function getImportCenterTerms(ctx: TRPCContext) {
 			title: true,
 			startDate: true,
 			lifecycleStatus: true,
+			sessionId: true,
 			session: { select: { title: true } },
 		},
 		orderBy: [
@@ -306,6 +310,7 @@ export async function getImportCenterTerms(ctx: TRPCContext) {
 			id: term.id,
 			title: term.title,
 			session: term.session?.title ?? "",
+			sessionId: term.sessionId,
 			draft: term.lifecycleStatus === "DRAFT",
 		})),
 	};
@@ -455,16 +460,26 @@ export async function verifyPaymentImport(
 							surname: true,
 							otherName: true,
 							gender: true,
+							// The fee term decides whether a payment can post; the current
+							// term shows reviewers where the student is today.
 							termForms: {
 								where: {
 									schoolProfileId,
-									schoolSessionId: feeScope.session.id,
-									sessionTermId: feeScope.term.id,
+									sessionTermId: {
+										in: [
+											...new Set([
+												feeScope.term.id,
+												...(ctx.profile.termId ? [ctx.profile.termId] : []),
+											]),
+										],
+									},
 									deletedAt: null,
 								},
-								take: 1,
+								take: 2,
 								select: {
 									id: true,
+									sessionTermId: true,
+									schoolSessionId: true,
 									admissionType: true,
 									classroomDepartmentId: true,
 									classroomDepartment: {
@@ -479,7 +494,17 @@ export async function verifyPaymentImport(
 						orderBy: [{ surname: "asc" }, { name: "asc" }],
 					})
 				).map((student) => {
-					const termForm = student.termForms[0] ?? null;
+					const termForm =
+						student.termForms.find(
+							(form) =>
+								form.sessionTermId === feeScope.term.id &&
+								form.schoolSessionId === feeScope.session.id,
+						) ?? null;
+					const currentForm = ctx.profile.termId
+						? student.termForms.find(
+								(form) => form.sessionTermId === ctx.profile.termId,
+							)
+						: undefined;
 					return {
 						id: student.id,
 						name: formatStudentName(
@@ -494,6 +519,16 @@ export async function verifyPaymentImport(
 									.filter(Boolean)
 									.join(" ")
 							: "No term sheet in selected term",
+						currentClass: currentForm?.classroomDepartment
+							? [
+									currentForm.classroomDepartment.classRoom?.name,
+									currentForm.classroomDepartment.departmentName,
+								]
+									.filter(Boolean)
+									.join(" ")
+							: null,
+						currentClassroomDepartmentId:
+							currentForm?.classroomDepartmentId ?? null,
 						studentTermFormId: termForm?.id ?? null,
 						classroomDepartmentId: termForm?.classroomDepartmentId ?? null,
 						studentGender: student.gender,
@@ -510,6 +545,8 @@ export async function verifyPaymentImport(
 					id: staff.id,
 					name: staff.name,
 					detail: staff.title ?? "Staff",
+					currentClass: null,
+					currentClassroomDepartmentId: null,
 					studentTermFormId: null,
 					classroomDepartmentId: null,
 					studentGender: null,

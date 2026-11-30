@@ -24,9 +24,9 @@ import {
 	termLabel,
 } from "./model";
 import type { ImportReview } from "./use-import-review";
+import { CheckField, ChoiceSelect } from "./choice-select";
 
 type Candidate = Verification["counterparties"][number];
-const control = "w-full rounded-md border bg-background px-2 py-2 text-sm";
 
 function Field({
 	label,
@@ -54,21 +54,15 @@ function TermSelect({
 }) {
 	return (
 		<Field label={label}>
-			<select
-				className={control}
-				value={current ?? ""}
-				onChange={(event) => onChange(event.target.value)}
-			>
-				<option value="" disabled>
-					Choose an academic term
-				</option>
-				{terms.map((term) => (
-					<option value={term.id} key={term.id}>
-						{termLabel(term)}
-						{term.draft ? " (draft)" : ""}
-					</option>
-				))}
-			</select>
+			<ChoiceSelect
+				value={current}
+				onValueChange={onChange}
+				placeholder="Choose an academic term"
+				options={terms.map((term) => ({
+					value: term.id,
+					label: `${termLabel(term)}${term.draft ? " (draft)" : ""}`,
+				}))}
+			/>
 		</Field>
 	);
 }
@@ -242,17 +236,15 @@ function CreateProfile({
 						/>
 					</Field>
 					<Field label="Gender">
-						<select
-							className={control}
+						<ChoiceSelect
 							value={gender}
-							onChange={(event) =>
-								setGender(event.target.value as typeof gender)
-							}
-						>
-							<option value="">Choose gender</option>
-							<option>Male</option>
-							<option>Female</option>
-						</select>
+							onValueChange={(value) => setGender(value as typeof gender)}
+							placeholder="Choose gender"
+							options={[
+								{ value: "Male", label: "Male" },
+								{ value: "Female", label: "Female" },
+							]}
+						/>
 					</Field>
 					{hasExactMatch && (
 						<Field label="Date of birth for the new student">
@@ -265,30 +257,26 @@ function CreateProfile({
 					)}
 					<AssistantClassroomPicker value={classroom} onSelect={setClassroom} />
 					<Field label="Admission classification">
-						<select
-							className={control}
+						<ChoiceSelect
 							value={admission}
-							onChange={(event) =>
-								setAdmission(event.target.value as typeof admission)
-							}
-						>
-							<option value="UNCLASSIFIED">Unclassified</option>
-							<option value="NEW_ADMISSION">New admission</option>
-							<option value="RETURNING">Returning</option>
-						</select>
+							onValueChange={(value) => setAdmission(value as typeof admission)}
+							placeholder="Admission classification"
+							options={[
+								{ value: "UNCLASSIFIED", label: "Unclassified" },
+								{ value: "NEW_ADMISSION", label: "New admission" },
+								{ value: "RETURNING", label: "Returning" },
+							]}
+						/>
 					</Field>
 				</>
 			)}
 			{hasExactMatch && (
-				<label className="flex items-start gap-2 text-sm">
-					<input
-						className="mt-1"
-						type="checkbox"
-						checked={confirmed}
-						onChange={(event) => setConfirmed(event.target.checked)}
-					/>
+				<CheckField
+					checked={confirmed}
+					onCheckedChange={(value) => setConfirmed(value)}
+				>
 					I verified this is a different person.
-				</label>
+				</CheckField>
 			)}
 			{error && (
 				<p role="alert" className="text-destructive text-sm">
@@ -320,6 +308,8 @@ function CreateProfile({
 		</section>
 	);
 }
+
+const automaticItem = "__automatic";
 
 const financeTypes = {
 	SCHOOL_FEE: "School fee",
@@ -355,21 +345,18 @@ function MapFinanceRow({
 		>
 			<h4 className="font-medium text-sm">Map this financial record</h4>
 			<Field label="Payment type">
-				<select
-					className={control}
-					value={type ?? ""}
-					onChange={(event) => {
-						setType((event.target.value || null) as ImportRow["type"]);
+				<ChoiceSelect
+					value={type}
+					onValueChange={(value) => {
+						setType(value as ImportRow["type"]);
 						setStatus("");
 					}}
-				>
-					<option value="">Choose a type</option>
-					{Object.entries(financeTypes).map(([key, label]) => (
-						<option value={key} key={key}>
-							{label}
-						</option>
-					))}
-				</select>
+					placeholder="Choose a type"
+					options={Object.entries(financeTypes).map(([key, label]) => ({
+						value: key,
+						label,
+					}))}
+				/>
 			</Field>
 			<Field label={type === "WAGE" ? "Staff name" : "Student name"}>
 				<Input value={name} onChange={(event) => setName(event.target.value)} />
@@ -385,15 +372,17 @@ function MapFinanceRow({
 				/>
 			</Field>
 			<Field label="Payment status">
-				<select
-					className={control}
+				<ChoiceSelect
 					value={status}
-					onChange={(event) => setStatus(event.target.value)}
-				>
-					<option value="">Confirm status</option>
-					<option value="paid">Paid</option>
-					{type === "WAGE" && <option value="payable">Payable</option>}
-				</select>
+					onValueChange={setStatus}
+					placeholder="Confirm status"
+					options={[
+						{ value: "paid", label: "Paid" },
+						...(type === "WAGE"
+							? [{ value: "payable", label: "Payable" }]
+							: []),
+					]}
+				/>
 			</Field>
 			<Button
 				type="button"
@@ -723,30 +712,19 @@ export function RowInspector({
 			{verified && editable && !receipt && (
 				<>
 					<Field label="Finance account">
-						<select
-							className={control}
-							value={financeAccount ?? ""}
-							onChange={(event) =>
-								review.decide(row.id, {
-									streamId: event.target.value,
-									itemId: undefined,
-								})
+						<ChoiceSelect
+							value={financeAccount}
+							onValueChange={(value) =>
+								review.decide(row.id, { streamId: value, itemId: undefined })
 							}
-						>
-							<option value="" disabled>
-								Choose an account
-							</option>
-							{verified.data.streams
+							placeholder="Choose an account"
+							options={verified.data.streams
 								.filter(
 									(stream) =>
 										stream.accountType === (isStudent ? "CREDIT" : "DEBIT"),
 								)
-								.map((stream) => (
-									<option key={stream.id} value={stream.id}>
-										{stream.name}
-									</option>
-								))}
-						</select>
+								.map((stream) => ({ value: stream.id, label: stream.name }))}
+						/>
 					</Field>
 					{financeAccount && sameKindWithoutAccount.length > 0 && (
 						<Button
@@ -767,22 +745,21 @@ export function RowInspector({
 					)}
 					{financeAccount && (
 						<Field label="Finance item">
-							<select
-								className={control}
-								value={verified.row.itemId ?? ""}
-								onChange={(event) =>
-									review.decide(row.id, { itemId: event.target.value || null })
+							<ChoiceSelect
+								value={verified.row.itemId ?? automaticItem}
+								onValueChange={(value) =>
+									review.decide(row.id, {
+										itemId: value === automaticItem ? null : value,
+									})
 								}
-							>
-								<option value="">Automatic</option>
-								{verified.data.items
-									.filter((item) => item.streamId === financeAccount)
-									.map((item) => (
-										<option key={item.id} value={item.id}>
-											{item.name}
-										</option>
-									))}
-							</select>
+								placeholder="Automatic"
+								options={[
+									{ value: automaticItem, label: "Automatic" },
+									...verified.data.items
+										.filter((item) => item.streamId === financeAccount)
+										.map((item) => ({ value: item.id, label: item.name })),
+								]}
+							/>
 						</Field>
 					)}
 				</>
@@ -797,32 +774,28 @@ export function RowInspector({
 							</p>
 						)}
 						{/imported locally/i.test(row.statusHint) && (
-							<label className="flex gap-2">
-								<input
-									type="checkbox"
-									checked={Boolean(decision?.priorPostingReviewed)}
-									onChange={(event) =>
-										review.decide(row.id, {
-											priorPostingReviewed: event.target.checked,
-										})
-									}
-								/>
+							<CheckField
+								checked={Boolean(decision?.priorPostingReviewed)}
+								onCheckedChange={(value) =>
+									review.decide(row.id, {
+										priorPostingReviewed: value,
+									})
+								}
+							>
 								I checked the posting in the destination ledger.
-							</label>
+							</CheckField>
 						)}
 						{duplicate && (
-							<label className="flex gap-2">
-								<input
-									type="checkbox"
-									checked={Boolean(decision?.allowDuplicate)}
-									onChange={(event) =>
-										review.decide(row.id, {
-											allowDuplicate: event.target.checked,
-										})
-									}
-								/>
+							<CheckField
+								checked={Boolean(decision?.allowDuplicate)}
+								onCheckedChange={(value) =>
+									review.decide(row.id, {
+										allowDuplicate: value,
+									})
+								}
+							>
 								I verified this is a separate payment.
-							</label>
+							</CheckField>
 						)}
 					</div>
 				)}

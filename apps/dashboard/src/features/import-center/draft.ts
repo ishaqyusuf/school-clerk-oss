@@ -6,28 +6,71 @@ import {
 	type ImportFile,
 } from "./model";
 
+const draftPrefix = "school-clerk:import:";
+
+/**
+ * Drafts persist on this device per school and user, so a review can be
+ * closed and resumed later. Signing out clears them (see clearImportDrafts).
+ */
 export function importDraftKey(
+	schoolId?: string | null,
+	userId?: string | null,
+) {
+	return schoolId && userId
+		? `${draftPrefix}${JSON.stringify([schoolId, userId])}`
+		: null;
+}
+
+/** The earlier per-tab key, read once so an open review is not lost. */
+export function legacyImportDraftKey(
 	schoolId?: string | null,
 	userId?: string | null,
 	sessionId?: string | null,
 ) {
 	return schoolId && userId && sessionId
-		? `school-clerk:import:${JSON.stringify([schoolId, userId, sessionId])}`
+		? `${draftPrefix}${JSON.stringify([schoolId, userId, sessionId])}`
 		: null;
 }
 
 export function saveImportDraft(key: string, draft: ImportDraft) {
-	sessionStorage.setItem(key, JSON.stringify(draft));
+	localStorage.setItem(
+		key,
+		JSON.stringify({ ...draft, savedAt: new Date().toISOString() }),
+	);
 }
 
-export function readImportDraft(key: string): ImportDraft | null {
-	const draft = sessionStorage.getItem(key);
-	if (!draft) return null;
+function parseDraft(value: string | null) {
+	if (!value) return null;
 	try {
-		return JSON.parse(draft) as ImportDraft;
+		return JSON.parse(value) as ImportDraft;
 	} catch {
 		return null;
 	}
+}
+
+export function readImportDraft(
+	key: string,
+	legacyKey?: string | null,
+): ImportDraft | null {
+	const saved = parseDraft(localStorage.getItem(key));
+	if (saved || !legacyKey) return saved;
+	const legacy = parseDraft(sessionStorage.getItem(legacyKey));
+	if (legacy) {
+		saveImportDraft(key, legacy);
+		sessionStorage.removeItem(legacyKey);
+	}
+	return legacy;
+}
+
+export function discardImportDraft(key: string) {
+	localStorage.removeItem(key);
+}
+
+/** Removes every saved import draft on this device. */
+export function clearImportDrafts() {
+	for (const store of [localStorage, sessionStorage])
+		for (const key of Object.keys(store))
+			if (key.startsWith(draftPrefix)) store.removeItem(key);
 }
 
 export function draftHref(draft: ImportDraft) {

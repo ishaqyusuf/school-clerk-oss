@@ -24,12 +24,15 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
 	draftHref,
+	discardImportDraft,
 	importDraftKey,
+	legacyImportDraftKey,
 	prepareImportDraft,
 	readImportDraft,
 	saveImportDraft,
 } from "./draft";
 import {
+	IMPORT_CENTER_PATH,
 	IMPORT_FILE_ACCEPT,
 	type Category,
 	type ImportDraft,
@@ -38,6 +41,8 @@ import {
 	payableLabel,
 	termLabel,
 } from "./model";
+import { CheckField } from "./choice-select";
+import { AccountNeeds, StudentMatch } from "./quick-actions";
 import { RowInspector } from "./row-inspector";
 import { type ImportReview, useImportReview } from "./use-import-review";
 
@@ -66,12 +71,13 @@ const title = (row: ImportRow) => row.name || "Unnamed record";
 
 export function ImportCenter() {
 	const auth = useAuth();
-	const key =
-		auth.profile?.auth?.userId === auth.id
-			? importDraftKey(auth.profile?.schoolId, auth.id, auth.sessionId)
-			: null;
+	const signedIn = auth.profile?.auth?.userId === auth.id;
+	const key = signedIn ? importDraftKey(auth.profile?.schoolId, auth.id) : null;
+	const legacyKey = signedIn
+		? legacyImportDraftKey(auth.profile?.schoolId, auth.id, auth.sessionId)
+		: null;
 	return key ? (
-		<ScopedImportCenter key={key} storageKey={key} />
+		<ScopedImportCenter key={key} storageKey={key} legacyKey={legacyKey} />
 	) : (
 		<p className="text-muted-foreground text-sm">
 			Loading your school workspace…
@@ -79,7 +85,13 @@ export function ImportCenter() {
 	);
 }
 
-function ScopedImportCenter({ storageKey }: { storageKey: string }) {
+function ScopedImportCenter({
+	storageKey,
+	legacyKey,
+}: {
+	storageKey: string;
+	legacyKey: string | null;
+}) {
 	const router = useRouter();
 	const params = useSearchParams();
 	const requested = params.get("draft");
@@ -100,25 +112,29 @@ function ScopedImportCenter({ storageKey }: { storageKey: string }) {
 	}, []);
 	useEffect(() => {
 		try {
-			const found = readImportDraft(storageKey);
+			const found = readImportDraft(storageKey, legacyKey);
 			current.current = !requested || found?.id === requested ? found : null;
 			setDraft(current.current);
+			if (current.current && !requested)
+				router.replace(draftHref(current.current));
 		} catch {
 			setError("This browser could not open the saved draft.");
 			setDraft(null);
 		}
-	}, [storageKey, requested]);
+	}, [storageKey, legacyKey, requested, router]);
 
 	const update = useCallback(
 		(action: (draft: ImportDraft) => ImportDraft) => {
 			if (!mounted.current || !current.current) return;
-			const next = action(current.current);
+			const changed = action(current.current);
+			if (changed === current.current) return;
+			const next = { ...changed, savedAt: new Date().toISOString() };
 			current.current = next;
 			try {
 				saveImportDraft(storageKey, next);
 			} catch {
 				setError(
-					"This browser could not save the draft. Keep this tab open while you review it.",
+					"This browser could not save the draft. Keep this page open while you review it.",
 				);
 			}
 			setDraft(next);
@@ -186,8 +202,8 @@ function ScopedImportCenter({ storageKey }: { storageKey: string }) {
 			)}
 			{draft === null && requested && (
 				<p className="text-muted-foreground text-sm">
-					This draft is unavailable in this tab. Choose the source file to start
-					a new draft.
+					This draft is no longer saved on this device. Choose the source file
+					to start a new draft.
 				</p>
 			)}
 			{(draft === null || showUpload) && (
@@ -211,17 +227,15 @@ function ScopedImportCenter({ storageKey }: { storageKey: string }) {
 					</p>
 					{draft && (
 						<p className="text-muted-foreground text-sm">
-							A new upload replaces the draft in this tab.
+							A new upload replaces your saved draft.
 						</p>
 					)}
-					<label className="flex items-center gap-2 text-sm">
-						<input
-							type="checkbox"
-							checked={useAi}
-							onChange={(event) => setUseAi(event.target.checked)}
-						/>
+					<CheckField
+						checked={useAi}
+						onCheckedChange={(value) => setUseAi(value)}
+					>
 						Use AI to suggest columns from unfamiliar headers
-					</label>
+					</CheckField>
 					<input
 						ref={input}
 						type="file"
@@ -243,7 +257,17 @@ function ScopedImportCenter({ storageKey }: { storageKey: string }) {
 				</section>
 			)}
 			{draft && !showUpload && (
-				<ImportTable key={draft.id} draft={draft} update={update} />
+				<ImportTable
+					key={draft.id}
+					draft={draft}
+					update={update}
+					onDiscard={() => {
+						discardImportDraft(storageKey);
+						current.current = null;
+						setDraft(null);
+						router.replace(IMPORT_CENTER_PATH);
+					}}
+				/>
 			)}
 		</div>
 	);
@@ -252,19 +276,46 @@ function ScopedImportCenter({ storageKey }: { storageKey: string }) {
 function ImportTable({
 	draft,
 	update,
+	onDiscard,
 }: {
 	draft: ImportDraft;
 	update: (action: (draft: ImportDraft) => ImportDraft) => void;
+	onDiscard: () => void;
 }) {
 	const review = useImportReview(draft, update);
 	const desktop = useMediaQuery("(min-width: 1024px)");
 	const [category, setCategory] = useState<Category | "All records">(
-		"All records",
+		draft.view?.category ?? "All records",
 	);
 	const [filter, setFilter] = useState<ReviewStatus | "All" | "Selected">(
-		"All",
+		(draft.view?.filter as ReviewStatus | "All" | "Selected") ?? "All",
 	);
-	const [selection, select] = useState<Set<string>>(new Set());
+	const [selection, select] = useState<Set<string>>(
+		() => new Set(draft.selection ?? []),
+	);
+	const [confirmDiscard, setConfirmDiscard] = useState(false);
+	// Keep the selection and view in the saved draft so a review can resume.
+	const savedState = JSON.stringify([[...selection], category, filter]);
+	useEffect(() => {
+		const [ids, nextCategory, nextFilter] = JSON.parse(savedState) as [
+			string[],
+			Category | "All records",
+			string,
+		];
+		update((previous) =>
+			JSON.stringify([
+				previous.selection ?? [],
+				previous.view?.category ?? "All records",
+				previous.view?.filter ?? "All",
+			]) === savedState
+				? previous
+				: {
+						...previous,
+						selection: ids,
+						view: { category: nextCategory, filter: nextFilter },
+					},
+		);
+	}, [savedState, update]);
 	const [inspectorId, inspect] = useState<string>();
 	const [confirmation, confirm] = useState<string[]>();
 	const [announce, setAnnounce] = useState("");
@@ -292,7 +343,9 @@ function ImportTable({
 		(row) => rowStates.get(row.id)?.status === "Ready",
 	);
 	const hidden = checked.filter((row) => !visibleIds.has(row.id)).length;
-	const invalidKey = review.verifying
+	// Only prune once the ledger check has finished, so a resumed draft keeps
+	// its selection while terms and verification are still loading.
+	const invalidKey = !review.verified
 		? ""
 		: JSON.stringify(
 				checked
@@ -359,7 +412,40 @@ function ImportTable({
 				<p className="min-w-0 break-all">
 					<span className="font-semibold">{draft.name}</span> ·{" "}
 					{draft.rows.length} records · Added via {draft.entry}
+					{draft.savedAt && (
+						<span className="text-muted-foreground">
+							{" "}
+							· Saved on this device{" "}
+							{new Date(draft.savedAt).toLocaleString([], {
+								dateStyle: "medium",
+								timeStyle: "short",
+							})}
+						</span>
+					)}
 				</p>
+				{confirmDiscard ? (
+					<span className="flex flex-wrap items-center gap-2">
+						<span>Discard this draft and its decisions?</span>
+						<Button
+							size="sm"
+							variant="outline"
+							onClick={() => setConfirmDiscard(false)}
+						>
+							Keep draft
+						</Button>
+						<Button size="sm" variant="destructive" onClick={onDiscard}>
+							Discard
+						</Button>
+					</span>
+				) : (
+					<Button
+						size="sm"
+						variant="ghost"
+						onClick={() => setConfirmDiscard(true)}
+					>
+						Discard draft
+					</Button>
+				)}
 				{review.verifying && (
 					<output className="text-muted-foreground">
 						Checking school records…
@@ -393,6 +479,7 @@ function ImportTable({
 			{review.batches.map((batch) => (
 				<ImportBatch key={batch.jobId} batch={batch} review={review} />
 			))}
+			<AccountNeeds draft={draft} review={review} />
 			<nav
 				className="flex gap-1 overflow-x-auto pb-1"
 				aria-label="Record categories"
@@ -520,6 +607,11 @@ function ImportTable({
 																{rowStates.get(row.id)?.reason}
 															</p>
 														)}
+														<StudentMatch
+															row={row}
+															draft={draft}
+															review={review}
+														/>
 													</div>
 													<div className="text-right">
 														<p className="font-medium text-sm tabular-nums">

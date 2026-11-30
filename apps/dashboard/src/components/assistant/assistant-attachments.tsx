@@ -31,7 +31,7 @@ export function AssistantAttachments({
 	const auth = useAuth();
 	const workspaceKey =
 		auth.profile?.auth?.userId === auth.id
-			? importDraftKey(auth.profile?.schoolId, auth.id, auth.sessionId)
+			? importDraftKey(auth.profile?.schoolId, auth.id)
 			: null;
 	const liveKey = useRef(workspaceKey);
 	liveKey.current = workspaceKey;

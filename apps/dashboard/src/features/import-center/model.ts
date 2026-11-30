@@ -48,6 +48,10 @@ export type ImportDraft = ImportFile & {
 	entry: EntryPoint;
 	decisions: Record<string, Decision>;
 	jobs: Record<string, string[]>;
+	/** Rows checked for import, kept so a review can resume later. */
+	selection?: string[];
+	view?: { category: Category | "All records"; filter: string };
+	savedAt?: string;
 };
 
 export type Decision = {
@@ -202,3 +206,55 @@ export function getPaymentGroups(
 	}
 	return { groups, scopes, referenceCounts };
 }
+
+const compoundPrefixes = new Set([
+	"عبد",
+	"أبو",
+	"ابو",
+	"أم",
+	"ام",
+	"أمة",
+	"امة",
+]);
+const compoundSuffixes = new Set(["الله", "الدين", "الرحمن"]);
+
+/**
+ * Splits a source name into a given name and surname, keeping Arabic
+ * compound names such as "عبد السلام" or "صلاح الدين" together.
+ */
+export function splitStudentName(full: string) {
+	const tokens = full.normalize("NFKC").trim().split(/\s+/).filter(Boolean);
+	const groups: string[] = [];
+	for (let index = 0; index < tokens.length; index++) {
+		let group = tokens[index] as string;
+		if (compoundPrefixes.has(group) && index + 1 < tokens.length)
+			group = `${group} ${tokens[++index]}`;
+		const next = tokens[index + 1];
+		if (next && compoundSuffixes.has(next) && !group.includes(" ")) {
+			group = `${group} ${next}`;
+			index++;
+		}
+		groups.push(group);
+	}
+	return { name: groups[0] ?? "", surname: groups.slice(1).join(" ") };
+}
+
+export const personKey = (name: string) =>
+	name.normalize("NFKC").trim().replace(/\s+/g, " ");
+
+/** Default account per payment type, named to match the verifier's suggestions. */
+export const accountDefaults = {
+	SCHOOL_FEE: {
+		name: "Tuition Fee",
+		accountType: "CREDIT",
+		label: "school fee",
+	},
+	ENTRANCE_FORM: {
+		name: "Admission Form",
+		accountType: "CREDIT",
+		label: "admission form",
+	},
+	BOOK: { name: "Books", accountType: "CREDIT", label: "book" },
+	UNIFORM: { name: "Uniform", accountType: "CREDIT", label: "uniform" },
+	WAGE: { name: "Salaries & Wages", accountType: "DEBIT", label: "salary" },
+} as const;

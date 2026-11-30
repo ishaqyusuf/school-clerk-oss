@@ -84,6 +84,8 @@ function verificationDb() {
 					termForms: [
 						{
 							id: "term-form-1",
+							sessionTermId: "term-1",
+							schoolSessionId: "session-1",
 							admissionType: "RETURNING" as const,
 							classroomDepartmentId: "classroom-1",
 							classroomDepartment: {
