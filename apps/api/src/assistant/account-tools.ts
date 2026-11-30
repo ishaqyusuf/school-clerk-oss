@@ -4,6 +4,7 @@ import {
 	collectionsQuery,
 	correctionDraft,
 	moneyDraftToolNames,
+	paymentCorrectionDraft,
 	registrationDraft,
 	salaryDraft,
 	studentFeeLabel,
@@ -21,6 +22,7 @@ import { z } from "zod";
 import { requireFinanceReadAccess } from "../db/queries/finance";
 import type { TRPCContext } from "../trpc/init";
 import type { AssistantActor } from "./actor";
+import { findCorrectablePayments } from "./payment-corrections";
 import { readPaymentEvidence } from "./payment-evidence";
 
 const matchLimit = 8;
@@ -670,6 +672,23 @@ export function buildAccountTools(
 						matches: await findStudents(input.name, false),
 					},
 					"prepareStudentCorrection",
+				);
+			},
+		}),
+		preparePaymentCorrection: tool({
+			description:
+				"Find a recorded student fee payment or staff salary payment and open a correction review. Use for a wrong amount (amount = what was recorded, newAmount = what it should be), a wrong date (date = recorded date, newDate = right date), or a duplicate or mistaken payment to cancel (change reverse, with reason). Pass the recorded amount and date when the user states them, as YYYY-MM-DD. Never edits the ledger: approval reverses the original entry and posts a corrected one. If several payments match, the operator chooses one. This only prepares a draft.",
+			inputSchema: paymentCorrectionDraft,
+			execute: async (raw) => {
+				await assertAccess("preparePaymentCorrection");
+				const input = paymentCorrectionDraft.parse(raw);
+				return draft(
+					{
+						action: "payment_correction",
+						...input,
+						matches: await findCorrectablePayments(ctx, actor, input),
+					},
+					"preparePaymentCorrection",
 				);
 			},
 		}),

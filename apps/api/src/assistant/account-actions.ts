@@ -20,6 +20,10 @@ import {
 import { recordStudentPaymentReceivedActivity } from "../db/queries/finance-activity";
 import type { TRPCContext } from "../trpc/init";
 import { resolveAssistantActor } from "./actor";
+import {
+	applyPaymentCorrectionInTransaction,
+	type PaymentCorrectionResult,
+} from "./payment-corrections";
 
 export const accountActionDecision = z
 	.object({
@@ -250,7 +254,7 @@ export async function completeAccountAction(
 				salaryChargeId?: string;
 				salaryStatus?: "paid" | "unpaid";
 				transferId?: string;
-			};
+			} & Partial<PaymentCorrectionResult>;
 			if (selection.action === "transfer") {
 				if (card.action !== selection.action)
 					throw new TRPCError({ code: "BAD_REQUEST" });
@@ -265,6 +269,14 @@ export async function completeAccountAction(
 					amount: selection.amount,
 					transferId: transfer.transferId,
 				};
+			} else if (selection.action === "payment_correction") {
+				result = await applyPaymentCorrectionInTransaction(
+					ctx,
+					tx,
+					actor.schoolId,
+					card,
+					selection,
+				);
 			} else {
 				const paymentDetails = {
 					method: selection.method ?? "Cash",
@@ -497,7 +509,7 @@ export async function completeAccountAction(
 				userName: actor.userName,
 				toolName,
 				title: result.message,
-				description: result.message,
+				description: result.description ?? result.message,
 				output: result,
 			});
 			const saved = { ...result, receipt };

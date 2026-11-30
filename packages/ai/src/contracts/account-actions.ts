@@ -147,6 +147,33 @@ export const collectionsQuery = z
 	})
 	.strict();
 
+export const paymentCorrectionDraft = z
+	.object({
+		payer: z.enum(["student", "staff"]),
+		name,
+		amount: assistantMoney.optional(),
+		date: date.optional(),
+		change: z.enum(["reverse", "correct"]),
+		newAmount: assistantMoney.optional(),
+		newDate: date.optional(),
+		reason: z.string().trim().max(200).optional(),
+	})
+	.strict();
+
+export const paymentCorrectionCandidate = z.object({
+	id,
+	name,
+	amount: z.number(),
+	date,
+	method: z.string().nullable().optional(),
+	reference: z.string().nullable().optional(),
+	purpose: z.string().nullable().optional(),
+	term: z.string().nullable().optional(),
+	ledgerClosed: z.boolean(),
+	canCorrect: z.boolean(),
+	maxAmount: z.number().nullable().optional(),
+});
+
 const candidate = z.object({
 	id,
 	name,
@@ -192,6 +219,10 @@ export const accountActionCard = z.discriminatedUnion("action", [
 	correctionDraft.extend({
 		action: z.literal("correct_student"),
 		matches: candidates,
+	}),
+	paymentCorrectionDraft.extend({
+		action: z.literal("payment_correction"),
+		matches: z.array(paymentCorrectionCandidate).max(8),
 	}),
 ]);
 
@@ -252,7 +283,11 @@ export type AssistantAccountAction =
 			surname?: string;
 			otherName?: string;
 			matches: AccountPerson[];
-	  };
+	  }
+	| (z.output<typeof paymentCorrectionDraft> & {
+			action: "payment_correction";
+			matches: z.output<typeof paymentCorrectionCandidate>[];
+	  });
 
 export function parseAccountActionCard(
 	value: unknown,
@@ -266,6 +301,17 @@ const submittedPayment = {
 	date: paymentDetails.date,
 	reference: paymentDetails.reference,
 };
+
+export const paymentCorrectionSubmission = z
+	.object({
+		action: z.literal("payment_correction"),
+		paymentId: id,
+		change: z.enum(["reverse", "correct"]),
+		amount: assistantMoney.optional(),
+		date: date.optional(),
+		reason: z.string().trim().max(200).optional(),
+	})
+	.strict();
 
 export const accountActionSubmission = z.discriminatedUnion("action", [
 	z
@@ -302,10 +348,12 @@ export const accountActionSubmission = z.discriminatedUnion("action", [
 			note: z.string().trim().min(1).max(200),
 		})
 		.strict(),
+	paymentCorrectionSubmission,
 ]);
 
 export const moneyDraftToolNames = {
 	student_payment: "prepareStudentCollection",
 	staff_payment: "prepareStaffSalary",
 	transfer: "prepareAccountTransfer",
+	payment_correction: "preparePaymentCorrection",
 } as const;

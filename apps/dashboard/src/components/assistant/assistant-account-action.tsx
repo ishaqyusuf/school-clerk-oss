@@ -25,6 +25,10 @@ import {
 	AssistantClassroomPicker,
 	AssistantExistingEnrollment,
 } from "./assistant-classroom-picker";
+import {
+	PaymentCorrectionForm,
+	paymentCorrectionSummary,
+} from "./assistant-payment-correction";
 
 type Action<Name extends AssistantAccountAction["action"]> = Extract<
 	AssistantAccountAction,
@@ -1110,6 +1114,8 @@ export function AssistantAccountActionForm({
 		const saved = mutation.data ?? result;
 		const receipt =
 			saved && typeof saved === "object" && "message" in saved ? saved : null;
+		const correction = paymentCorrectionSummary(saved);
+		if (correction) return <output className="text-sm">{correction}</output>;
 		return (
 			<output className="text-sm">
 				{typeof receipt?.message === "string"
@@ -1143,6 +1149,13 @@ export function AssistantAccountActionForm({
 				<SalaryForm
 					card={card}
 					draftId={draftId}
+					pending={busy || mutation.isPending}
+					save={save}
+				/>
+			)}
+			{card.action === "payment_correction" && (
+				<PaymentCorrectionForm
+					card={card}
 					pending={busy || mutation.isPending}
 					save={save}
 				/>

@@ -119,7 +119,9 @@ export function AssistantResult({
 						card.students.reduce((total, line) => total + line.amount, 0))
 					: card.action === "register_student"
 						? card.fees.reduce((total, line) => total + line.amount, 0)
-						: card.amount;
+						: card.action === "payment_correction"
+							? (card.newAmount ?? card.amount ?? 0)
+							: card.amount;
 			const recordedAmount = draft?.result;
 			const displayAmount =
 				recordedAmount &&
