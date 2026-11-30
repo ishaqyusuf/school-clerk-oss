@@ -51,6 +51,7 @@ export const assistantToolCatalog = {
 		version: 1,
 		href: "/academic/classes",
 	},
+	prepareClassAttendance: { title: "Record attendance", version: 1, href: "/academic/classes" },
 	getStudentAttendanceHistory: {
 		title: "Attendance",
 		version: 1,

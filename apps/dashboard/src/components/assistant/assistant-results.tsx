@@ -2,6 +2,7 @@
 import { Button } from "@school-clerk/ui/button";
 import { CheckCircle2, Clock3, ReceiptText } from "lucide-react";
 import { AssistantAccountActionForm } from "./assistant-account-action";
+import { AssistantAttendanceCard } from "./assistant-attendance-review";
 import { AssistantOwingCard } from "./assistant-owing";
 import { AssistantRecords } from "./assistant-records";
 import type {
@@ -11,6 +12,7 @@ import type {
 import {
 	parseAccountActionCard,
 	parseOutstandingFees,
+	parseAttendanceDraftCard,
 	assistantToolInfo,
 	assistantResultSchema,
 } from "@school-clerk/ai/contracts";
@@ -115,6 +117,38 @@ export function AssistantResult({
 				}
 			/>
 		);
+	const attendance =
+		result.status === "success" && result.toolId === "prepareClassAttendance"
+			? parseAttendanceDraftCard(data?.attendance)
+			: null;
+	if (attendance) {
+		const draftId = typeof data?.draftId === "string" ? data.draftId : undefined;
+		const draft = draftId
+			? proposalStatuses.find((item) => item.id === draftId)
+			: undefined;
+		return (
+			<AssistantAttendanceCard
+				card={attendance}
+				status={draft?.status}
+				result={draft?.result}
+				expanded={openReviewKey === reviewKey}
+				trayId={trayId}
+				onOpen={(trigger) =>
+					onOpenReview(
+						{
+							key: reviewKey,
+							title: "Record attendance",
+							attendance,
+							draftId,
+							expiresAt:
+								typeof data?.expiresAt === "string" ? data.expiresAt : undefined,
+						},
+						trigger,
+					)
+				}
+			/>
+		);
+	}
 	const card = parseAccountActionCard(data?.card);
 	if (card && result.status === "success") {
 		const draftId =

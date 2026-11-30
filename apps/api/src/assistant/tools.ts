@@ -25,6 +25,7 @@ import { z } from "zod";
 import type { TRPCContext } from "../trpc/init";
 import { resolveAssistantActor, type AssistantActor } from "./actor";
 import { buildAccountTools } from "./account-tools";
+import { buildAttendanceTools } from "./attendance-draft";
 import { recordFinancePaymentInTransaction } from "../db/queries/finance";
 import { recordStudentPaymentReceivedActivity } from "../db/queries/finance-activity";
 import { getAssistantTeacherWorkspace } from "@school-clerk/db/assistant";
@@ -567,7 +568,7 @@ export async function buildAssistantTools(
 		};
 	}
 	return {
-		tools: { ...wrapped, ...buildAccountTools(ctx, actor, conversationId, runId, assertAccess, attachmentIds) },
+		tools: { ...wrapped, ...buildAccountTools(ctx, actor, conversationId, runId, assertAccess, attachmentIds), ...buildAttendanceTools(ctx, actor, conversationId, runId, assertAccess) },
 		rawTools: tools, assertAccess, context, deps,
 	};
 }

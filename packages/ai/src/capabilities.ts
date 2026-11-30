@@ -77,6 +77,15 @@ export const aiCapabilities = [
     toolNames: ["getStudentAttendanceHistory"],
   },
   {
+    // Teachers record only classes assigned to them; the attendance router enforces it.
+    key: "attendance.write",
+    label: "Record attendance",
+    module: "academics",
+    roles: ["Admin", "Teacher"],
+    isMutation: true,
+    toolNames: ["prepareClassAttendance"],
+  },
+  {
     key: "assessments.write",
     label: "Assessment score entry",
     module: "academics",

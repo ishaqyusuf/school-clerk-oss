@@ -55,4 +55,6 @@ export { assistantToolInfo, assistantToolCatalog } from "./catalog";
 
 export * from "./account-actions";
 
+export * from "./attendance-draft";
+
 export * from "./outstanding-fees";

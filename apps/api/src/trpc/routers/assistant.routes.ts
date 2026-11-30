@@ -6,6 +6,8 @@ import {
 	salaryOptions,
 } from "../../assistant/account-actions";
 import { createConversationExport } from "../../assistant/artifacts";
+import { completeAttendanceDraft } from "../../assistant/attendance-draft";
+import { attendanceDraftSubmission } from "@school-clerk/ai/contracts";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { authenticatedProcedure, createTRPCRouter } from "../init";
@@ -27,6 +29,9 @@ export const assistantRouter = createTRPCRouter({
 	completeAccountAction: authenticatedProcedure
 		.input(accountActionDecision)
 		.mutation(({ ctx, input }) => completeAccountAction(ctx, input)),
+	completeAttendanceDraft: authenticatedProcedure
+		.input(attendanceDraftSubmission)
+		.mutation(({ ctx, input }) => completeAttendanceDraft(ctx, input)),
 	createStaffForSalaryDraft: authenticatedProcedure
 		.input(z.object({ draftId: id }).strict())
 		.mutation(({ ctx, input }) =>

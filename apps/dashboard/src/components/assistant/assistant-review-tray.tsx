@@ -2,6 +2,7 @@
 
 import type {
 	AssistantAccountAction,
+	AttendanceDraftCard,
 	OutstandingFeesResult,
 } from "@school-clerk/ai/contracts";
 import { Button } from "@school-clerk/ui/button";
@@ -9,6 +10,7 @@ import { cn } from "@school-clerk/ui/cn";
 import { X } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { AssistantAccountActionForm } from "./assistant-account-action";
+import { AssistantAttendanceReview } from "./assistant-attendance-review";
 import { AssistantOwingList, type OwingStudent } from "./assistant-owing";
 
 export type AssistantReview =
@@ -19,7 +21,14 @@ export type AssistantReview =
 			draftId?: string;
 			expiresAt?: string;
 	  }
-	| { key: string; title: string; owing: OutstandingFeesResult };
+	| { key: string; title: string; owing: OutstandingFeesResult }
+	| {
+			key: string;
+			title: string;
+			attendance: AttendanceDraftCard;
+			draftId?: string;
+			expiresAt?: string;
+	  };
 
 export type AssistantProposalStatus = {
 	id?: string;
@@ -103,6 +112,24 @@ export function AssistantReviewTray({
 								/>
 							</section>
 						);
+					if ("attendance" in review) {
+						const proposal = review.draftId
+							? proposals.find((item) => item.id === review.draftId)
+							: undefined;
+						return (
+							<section key={key} hidden={key !== openKey} className="min-w-0">
+								<h3 className="mb-3 text-sm font-medium">{title}</h3>
+								<AssistantAttendanceReview
+									card={review.attendance}
+									draftId={review.draftId}
+									expiresAt={review.expiresAt}
+									status={proposal?.status}
+									result={proposal?.result}
+									busy={busy}
+								/>
+							</section>
+						);
+					}
 					const { card, draftId, expiresAt } = review;
 					const proposal = draftId
 						? proposals.find((item) => item.id === draftId)
