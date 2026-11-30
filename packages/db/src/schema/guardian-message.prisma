@@ -1,0 +1,31 @@
+/// One guardian message the School Assistant sent (or tried to send) after an
+/// operator approved the batch. `dedupeKey` makes an accidental resend a no-op:
+/// a fee reminder is keyed per guardian, student and Lagos calendar day, a
+/// payment receipt per guardian and payment. Failed rows release their key.
+model GuardianMessageDelivery {
+    id String @id @default(uuid())
+
+    schoolProfileId String
+    proposalId      String
+    sentByUserId    String
+
+    kind      String // fee_reminder | payment_receipt
+    channel   String // email | sms | whatsapp
+    dedupeKey String
+
+    guardianId  String
+    studentId   String
+    paymentId   String?
+    recipient   String
+    subject     String
+    status      String  @default("queued") // queued | sent | dry_run | failed
+    transport   String? // provider | qa | console | blocked
+    error       String?
+
+    createdAt DateTime  @default(now()) @db.Timestamp(0)
+    sentAt    DateTime? @db.Timestamp(0)
+
+    @@unique([schoolProfileId, dedupeKey])
+    @@index([schoolProfileId, createdAt])
+    @@index([proposalId])
+}

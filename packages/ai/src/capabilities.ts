@@ -42,7 +42,7 @@ export const aiCapabilities = [
     module: "finance",
     roles: ["Admin", "Accountant"],
     isMutation: true,
-    toolNames: ["receiveStudentPayment"],
+    toolNames: ["receiveStudentPayment", "prepareGuardianMessages"],
   },
   {
     key: "inventory.read",

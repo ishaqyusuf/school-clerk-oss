@@ -44,7 +44,7 @@ const termLabel = (term: {
 	session?: { title: string | null } | null;
 }) => [term.title, term.session?.title].filter(Boolean).join(" · ");
 
-async function resolveTerm(
+export async function resolveTerm(
 	ctx: TRPCContext,
 	actor: AssistantActor,
 	input: OutstandingFeesQuery,
