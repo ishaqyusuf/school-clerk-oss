@@ -495,6 +495,20 @@ export function RowInspector({
 	const selected = verified?.row.counterpartyId ?? decision?.counterpartyId;
 	const person = directory.find((candidate) => candidate.id === selected);
 	const financeAccount = verified?.row.streamId;
+	// Rows of the same kind that still have no finance account, so one choice
+	// can cover a whole sheet instead of being repeated row by row.
+	const sameKindWithoutAccount = financeAccount
+		? draft.rows.filter(
+				(other) =>
+					other.id !== row.id &&
+					other.category === row.category &&
+					other.type === row.type &&
+					!draft.decisions[other.id]?.skipped &&
+					!draft.decisions[other.id]?.streamId &&
+					!review.receipts.has(other.id) &&
+					review.verified?.get(other.lineNumber)?.row.streamId == null,
+			)
+		: [];
 	const date = decision?.date ?? row.date ?? "";
 	const recordedDate = row.recordedDate;
 	const dependency = draft.rows.find((source) => source.id === row.dependency);
@@ -734,6 +748,23 @@ export function RowInspector({
 								))}
 						</select>
 					</Field>
+					{financeAccount && sameKindWithoutAccount.length > 0 && (
+						<Button
+							type="button"
+							variant="outline"
+							size="sm"
+							className="justify-self-start"
+							onClick={() =>
+								review.decideMany(
+									sameKindWithoutAccount.map((other) => other.id),
+									{ streamId: financeAccount, itemId: undefined },
+								)
+							}
+						>
+							Use this account for {sameKindWithoutAccount.length} similar{" "}
+							{sameKindWithoutAccount.length === 1 ? "row" : "rows"}
+						</Button>
+					)}
 					{financeAccount && (
 						<Field label="Finance item">
 							<select

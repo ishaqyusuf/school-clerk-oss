@@ -210,6 +210,14 @@ export function useImportReview(
 		}));
 	}
 
+	function decideMany(ids: string[], decision: Decision) {
+		updateDraft((previous) => {
+			const decisions = { ...previous.decisions };
+			for (const id of ids) decisions[id] = { ...decisions[id], ...decision };
+			return { ...previous, decisions };
+		});
+	}
+
 	function mapRow(row: ImportRow) {
 		updateDraft((previous) => ({
 			...previous,
@@ -321,6 +329,7 @@ export function useImportReview(
 		receipts,
 		rowState,
 		decide,
+		decideMany,
 		mapRow,
 		start,
 		starting,
