@@ -4,6 +4,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { useTRPC } from "@/trpc/client";
 import { Badge } from "@school-clerk/ui/badge";
 import { Button } from "@school-clerk/ui/button";
+import { Input } from "@school-clerk/ui/input";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import {
@@ -167,6 +168,7 @@ export function StudentMatch({
 	const classrooms = useClassrooms();
 	const [classroom, setClassroom] = useState("");
 	const [gender, setGender] = useState<"" | "Male" | "Female">("");
+	const [typedSurname, setTypedSurname] = useState("");
 	const [pending, setPending] = useState(false);
 	const [error, setError] = useState<string>();
 	const match = review.verified?.get(row.lineNumber);
@@ -303,8 +305,13 @@ export function StudentMatch({
 		(candidate) => candidate.score === 100,
 	);
 	const similar = match.row.candidates.length;
-	const { name, surname } = splitStudentName(row.name);
-	const unlinked = sameName.filter(
+	const split = splitStudentName(row.name);
+	const { name } = split;
+	// One-word source names need a surname typed here before the student exists.
+	const needsSurname = !split.surname;
+	const surname = split.surname || typedSurname.trim();
+	// A one-word name may be several children, so only this row is linked.
+	const unlinked = (needsSurname ? [row] : sameName).filter(
 		(other) => !review.verified?.get(other.lineNumber)?.row.counterpartyId,
 	);
 	const termIds = [
@@ -317,11 +324,9 @@ export function StudentMatch({
 	];
 	const blocked = exact.length
 		? "Choose the right one in Review row"
-		: !surname
-			? "Only one name in the source · add a surname in Review row"
-			: !termIds.length || !termIds.every(canAddTo)
-				? "Payment term is outside the current session · use Review row"
-				: null;
+		: !termIds.length || !termIds.every(canAddTo)
+			? "Payment term is outside the current session · use Review row"
+			: null;
 	return (
 		<div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs">
 			<Badge variant="outline" className="border-amber-500/50 font-normal">
@@ -339,6 +344,17 @@ export function StudentMatch({
 				<span className="text-muted-foreground">{blocked}</span>
 			) : (
 				<span className="flex flex-wrap items-center gap-1">
+					{needsSurname && (
+						<Input
+							className="h-8 w-32 text-xs"
+							dir="auto"
+							aria-label={`Surname for ${row.name}`}
+							placeholder="Surname…"
+							value={typedSurname}
+							disabled={pending}
+							onChange={(event) => setTypedSurname(event.target.value)}
+						/>
+					)}
 					<ChoiceSelect
 						compact
 						label={`Gender for ${row.name}`}
@@ -359,6 +375,7 @@ export function StudentMatch({
 						disabled={
 							!classroom ||
 							!gender ||
+							!surname ||
 							pending ||
 							!currentSessionId ||
 							!currentTermId
