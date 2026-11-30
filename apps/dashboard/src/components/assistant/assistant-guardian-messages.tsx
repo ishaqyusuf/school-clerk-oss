@@ -130,7 +130,9 @@ export function AssistantGuardianMessagesCard({
 				>
 					{saved
 						? "View statuses"
-						: `Review ${plural(card.messages.length, "message")}`}
+						: card.messages.length
+							? `Review ${plural(card.messages.length, "message")}`
+							: "View skipped"}
 				</Button>
 			)}
 		</section>
@@ -303,7 +305,7 @@ export function AssistantGuardianMessagesReview({
 	const pending = send.isPending || cancel.isPending;
 
 	return (
-		<div className="grid min-w-0 gap-3">
+		<div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3">
 			<p className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
 				<span>
 					{plural(count, "guardian")} · {card.skipped.length} skipped
@@ -436,9 +438,11 @@ export function AssistantGuardianMessagesReview({
 									key={row.key}
 									name={row.guardianName ?? row.studentName}
 									sub={
-										row.status === "failed" && row.reason
-											? `For ${row.studentName} · ${row.reason}`
-											: `For ${row.studentName}`
+										!row.guardianName
+											? "Student"
+											: row.status === "failed" && row.reason
+												? `For ${row.studentName} · ${row.reason}`
+												: `For ${row.studentName}`
 									}
 									trailing={
 										<span
@@ -513,7 +517,7 @@ export function AssistantGuardianMessagesReview({
 					</p>
 				) : null
 			) : (
-				<div className="sticky bottom-0 -mx-3 flex flex-wrap items-center justify-between gap-2 border-t bg-background px-3 py-2 sm:-mx-4 sm:px-4">
+				<div className="sticky -bottom-3 -mx-3 -mb-3 sm:-bottom-4 sm:-mb-4 flex flex-wrap items-center justify-between gap-2 border-t bg-background px-3 py-2 sm:-mx-4 sm:px-4">
 					<span className="text-xs text-muted-foreground">
 						{card.skipped.length} skipped
 					</span>

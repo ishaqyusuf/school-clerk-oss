@@ -843,7 +843,7 @@ export function buildGuardianMessageTools(
 	return {
 		[guardianMessagesToolName]: tool({
 			description:
-				"Prepare messages to guardians for the operator to approve: a fee reminder for named students or for everyone on a who-owes list (same filters as readOutstandingFees, e.g. everyone owing tuition in JSS 1), or a payment receipt for a recorded student payment. Messages go by email to the guardian's linked account; SMS and WhatsApp are not connected. Guardians without an email are skipped and listed. Nothing is sent until the operator approves the batch in the review card; never say messages were sent.",
+				"Prepare messages to guardians for the operator to approve: a fee reminder for named students or for everyone on a who-owes list (same filters as readOutstandingFees, e.g. everyone owing tuition in JSS 1), or a payment receipt for a recorded student payment. Messages go by email to the guardian's linked account; SMS and WhatsApp are not connected. Guardians without an email are skipped and listed. Nothing is sent until the operator approves the batch in the review card; never say messages were sent. Call this tool for every request to message guardians, including repeats: it checks what was already sent today, which the conversation does not show. Never describe a batch as prepared, approved or unapproved without calling it.",
 			inputSchema: guardianMessagesInput,
 			execute: async (input) => {
 				await assertAccess(guardianMessagesToolName);
@@ -1120,7 +1120,15 @@ export async function sendGuardianMessages(
 			reason: outcome.error ?? null,
 		});
 	}
-	for (const skip of skipped)
+	// Draft-time skips (no guardian, no email, already sent) stay in the receipt.
+	const allSkipped = [
+		...skipped,
+		...card.skipped.map((row) => ({
+			...row,
+			key: `draft:${row.guardianId ?? "none"}:${row.studentId}`,
+		})),
+	];
+	for (const skip of allSkipped)
 		deliveries.push({
 			key: skip.key,
 			guardianName: skip.guardianName,
@@ -1141,7 +1149,7 @@ export async function sendGuardianMessages(
 		sent,
 		dryRun,
 		failed,
-		skipped: skipped.length,
+		skipped: allSkipped.length,
 		deliveries,
 	};
 
@@ -1168,7 +1176,7 @@ export async function sendGuardianMessages(
 			userName: actor.userName,
 			toolName: guardianMessagesToolName,
 			title: `Guardian ${label}s: ${result.message}`,
-			description: `${result.message} by ${card.channel}. Sent ${sent}, dry run ${dryRun}, failed ${failed}, skipped ${skipped.length}. Recipients: ${deliveries
+			description: `${result.message} by ${card.channel}. Sent ${sent}, dry run ${dryRun}, failed ${failed}, skipped ${allSkipped.length}. Recipients: ${deliveries
 				.filter((row) => row.status !== "skipped")
 				.map((row) => `${row.guardianName} (${row.studentName})`)
 				.slice(0, 20)
