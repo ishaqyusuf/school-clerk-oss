@@ -316,3 +316,47 @@ export function splitImportRow(
 		},
 	};
 }
+
+type Totals = { file: number; ready: number; imported: number; open: number };
+
+/** Sums the draft's money by collection term and kind, so a reviewer can
+ * check the ledger against the source record before and after importing. */
+export function reconcile(
+	draft: ImportDraft,
+	termOf: (row: ImportRow) => string | null,
+	statusOf: (row: ImportRow) => ReviewStatus,
+) {
+	const totals = new Map<string, Totals>();
+	for (const row of draft.rows) {
+		if (row.amount === null || draft.decisions[row.id]?.skipped) continue;
+		const kind =
+			row.category === "Salaries"
+				? "Wages"
+				: row.category === "Student payments"
+					? "Payments"
+					: "Unassigned";
+		const key = JSON.stringify([termOf(row) ?? "", kind]);
+		const entry = totals.get(key) ?? {
+			file: 0,
+			ready: 0,
+			imported: 0,
+			open: 0,
+		};
+		const status = statusOf(row);
+		entry.file += row.amount;
+		if (status === "Imported") entry.imported += row.amount;
+		else if (status === "Ready") entry.ready += row.amount;
+		else entry.open += row.amount;
+		totals.set(key, entry);
+	}
+	return [...totals]
+		.map(([key, value]) => {
+			const [term, kind] = JSON.parse(key) as [string, string];
+			return { term, kind, ...value };
+		})
+		.sort(
+			(left, right) =>
+				left.term.localeCompare(right.term) ||
+				left.kind.localeCompare(right.kind),
+		);
+}

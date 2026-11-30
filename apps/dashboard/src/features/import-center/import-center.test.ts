@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import {
 	getPaymentGroups,
 	type ImportDraft,
+	reconcile,
 	splitImportRow,
 	splitStaffTitle,
 	splitStudentName,
@@ -195,4 +196,55 @@ student name,fee type,amount,payment date
 		date: "2026-07-18",
 		type: "SCHOOL_FEE",
 	});
+});
+
+test("totals money by collection term without counting skipped rows", async () => {
+	const file = await parseImportFile(
+		"mix.csv",
+		csv(`
+record id,student name,staff name,fee type,amount,collection term
+A,Learner One,,Tuition,3000,T1
+B,Learner Two,,Tuition,2000,T1
+C,,Teacher One,Salary,5000,T1
+D,Learner Three,,Tuition,4000,T2
+`),
+	);
+	const draft: ImportDraft = {
+		...file,
+		id: "d",
+		entry: "Import",
+		decisions: { B: { skipped: true } },
+		jobs: {},
+	};
+	const totals = reconcile(
+		draft,
+		(row) => row.collectionTerm,
+		(row) => (row.id === "A" ? "Imported" : "Ready"),
+	);
+	expect(totals).toEqual([
+		{
+			term: "T1",
+			kind: "Payments",
+			file: 3000,
+			ready: 0,
+			imported: 3000,
+			open: 0,
+		},
+		{
+			term: "T1",
+			kind: "Wages",
+			file: 5000,
+			ready: 5000,
+			imported: 0,
+			open: 0,
+		},
+		{
+			term: "T2",
+			kind: "Payments",
+			file: 4000,
+			ready: 4000,
+			imported: 0,
+			open: 0,
+		},
+	]);
 });

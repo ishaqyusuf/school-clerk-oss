@@ -43,6 +43,7 @@ import {
 } from "./model";
 import { CheckField } from "./choice-select";
 import { AccountNeeds, StaffMatch, StudentMatch } from "./quick-actions";
+import { Reconciliation } from "./reconciliation";
 import { RowInspector } from "./row-inspector";
 import { type ImportReview, useImportReview } from "./use-import-review";
 
@@ -480,6 +481,7 @@ function ImportTable({
 				<ImportBatch key={batch.jobId} batch={batch} review={review} />
 			))}
 			<AccountNeeds draft={draft} review={review} />
+			<Reconciliation draft={draft} review={review} />
 			<nav
 				className="flex gap-1 overflow-x-auto pb-1"
 				aria-label="Record categories"
