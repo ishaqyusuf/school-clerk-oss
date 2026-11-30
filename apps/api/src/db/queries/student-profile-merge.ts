@@ -12,8 +12,10 @@ import { mergeNotificationContacts } from "./student-duplicates";
  * School-wide merge of duplicate student profiles. Unlike the class
  * duplicates merge, the records do not need to share a term or class: one
  * copy may have no term sheet at all. Every history row moves to the primary
- * profile in one transaction, and the merge stops when two copies are
- * enrolled in the same term, because those sheets need a human review.
+ * profile in one transaction. When copies share a term, the reviewer picks
+ * the sheet to keep: charges move to it, while results and attendance stay
+ * with the removed sheet as an archive, because they belong to that sheet's
+ * class assessments and registers.
  */
 
 const recordId = z.string().trim().min(1).max(128);
@@ -26,8 +28,12 @@ export const studentMergeCandidatesSchema = z.object({
 export const studentProfileMergeSchema = z.object({
 	primaryStudentId: recordId,
 	duplicateStudentIds: z.array(recordId).min(1).max(10),
+	/** Term id → the term sheet to keep when several copies share that term. */
+	keepTermForms: z.record(recordId, recordId).optional().default({}),
+	/** The reviewer accepted archiving results and attendance on removed sheets. */
+	acceptArchive: z.boolean().optional().default(false),
 });
-export type StudentProfileMergeInput = z.infer<
+export type StudentProfileMergeInput = z.input<
 	typeof studentProfileMergeSchema
 >;
 
@@ -65,6 +71,14 @@ const termFormSelect = {
 	id: true,
 	sessionTermId: true,
 	studentSessionFormId: true,
+	classroomDepartmentId: true,
+	_count: {
+		select: {
+			assessmentRecords: { where: { deletedAt: null } },
+			attendanceList: { where: { deletedAt: null } },
+			financeCharges: { where: { deletedAt: null } },
+		},
+	},
 	sessionTerm: {
 		select: { title: true, session: { select: { title: true } } },
 	},
@@ -112,6 +126,10 @@ async function loadProfiles(
 		const terms = student.termForms.map((form) => ({
 			termFormId: form.id,
 			sessionTermId: form.sessionTermId,
+			classroomDepartmentId: form.classroomDepartmentId,
+			results: form._count.assessmentRecords,
+			attendance: form._count.attendanceList,
+			charges: form._count.financeCharges,
 			term: [form.sessionTerm?.session?.title, form.sessionTerm?.title]
 				.filter(Boolean)
 				.join(" · "),
@@ -155,36 +173,64 @@ async function loadProfiles(
 
 type Profile = Awaited<ReturnType<typeof loadProfiles>>[number];
 
-function mergeConflicts(profiles: Profile[]) {
-	const conflicts: string[] = [];
+/** Terms where more than one copy has a sheet, with the reviewer's choice. */
+function sharedTerms(profiles: Profile[], keep: Record<string, string>) {
 	const byTerm = new Map<
 		string,
-		Array<{ profile: Profile; classroom: string | null; term: string }>
+		Array<Profile["terms"][number] & { studentId: string; studentName: string }>
 	>();
 	for (const profile of profiles)
 		for (const term of profile.terms) {
 			if (!term.sessionTermId) continue;
 			byTerm.set(term.sessionTermId, [
 				...(byTerm.get(term.sessionTermId) ?? []),
-				{ profile, classroom: term.classroom, term: term.term },
+				{ ...term, studentId: profile.id, studentName: profile.name },
 			]);
 		}
-	const shared = [...byTerm.values()].filter(
-		(entries) => new Set(entries.map((entry) => entry.profile.id)).size > 1,
-	);
-	if (shared.length) {
-		const terms = shared.map((entries) => entries[0]?.term).join(", ");
-		const differentClasses = shared.some(
-			(entries) => new Set(entries.map((entry) => entry.classroom)).size > 1,
-		);
-		conflicts.push(
-			`These records are both enrolled in ${terms}${
-				differentClasses
-					? ", in different classes, so they may be different students"
-					: ""
-			}. If they are the same student, remove the wrong term sheets first.`,
-		);
+	return [...byTerm]
+		.filter(
+			([, sheets]) => new Set(sheets.map((sheet) => sheet.studentId)).size > 1,
+		)
+		.map(([sessionTermId, sheets]) => {
+			const chosen = keep[sessionTermId];
+			const kept = sheets.find((sheet) => sheet.termFormId === chosen) ?? null;
+			return {
+				sessionTermId,
+				term: sheets[0]?.term ?? "",
+				sheets,
+				keepTermFormId: kept?.termFormId ?? null,
+				keptClassroomDepartmentId: kept?.classroomDepartmentId ?? null,
+				removed: kept
+					? sheets.filter((sheet) => sheet.termFormId !== kept.termFormId)
+					: [],
+			};
+		});
+}
+
+function mergeConflicts(
+	profiles: Profile[],
+	shared: ReturnType<typeof sharedTerms>,
+	acceptArchive: boolean,
+) {
+	const conflicts: string[] = [];
+	for (const term of shared) {
+		if (!term.keepTermFormId) {
+			conflicts.push(`Choose which sheet to keep for ${term.term}.`);
+			continue;
+		}
+		if (term.sheets.filter((sheet) => sheet.charges > 0).length > 1)
+			conflicts.push(
+				`More than one sheet in ${term.term} has charges. Cancel the duplicate charges in Finance first, so the student is not billed twice.`,
+			);
 	}
+	const archived = shared.flatMap((term) => term.removed);
+	if (
+		!acceptArchive &&
+		archived.some((sheet) => sheet.results > 0 || sheet.attendance > 0)
+	)
+		conflicts.push(
+			"Confirm that results and attendance on the removed sheets will be archived.",
+		);
 	if (profiles.filter((profile) => profile.counts.withdrawals > 0).length > 1)
 		conflicts.push(
 			"More than one copy has a withdrawal record. Review the withdrawals first.",
@@ -262,7 +308,13 @@ export async function previewStudentProfileMerge(
 			message:
 				"One of these students was changed or removed. Refresh and try again.",
 		});
-	const conflicts = mergeConflicts(profiles);
+	const shared = sharedTerms(profiles, input.keepTermForms ?? {});
+	const conflicts = mergeConflicts(
+		profiles,
+		shared,
+		Boolean(input.acceptArchive),
+	);
+	const archived = shared.flatMap((term) => term.removed);
 	const duplicates = profiles.filter(
 		(profile) => profile.id !== input.primaryStudentId,
 	);
@@ -275,6 +327,13 @@ export async function previewStudentProfileMerge(
 			charges: duplicates.reduce((sum, p) => sum + p.counts.charges, 0),
 			results: duplicates.reduce((sum, p) => sum + p.counts.results, 0),
 			guardians: duplicates.reduce((sum, p) => sum + p.counts.guardians, 0),
+		},
+		sharedTerms: shared,
+		archive: {
+			sheets: archived.length,
+			results: archived.reduce((sum, sheet) => sum + sheet.results, 0),
+			attendance: archived.reduce((sum, sheet) => sum + sheet.attendance, 0),
+			chargesMoved: archived.reduce((sum, sheet) => sum + sheet.charges, 0),
 		},
 		conflicts,
 		canMerge: conflicts.length === 0,
@@ -302,6 +361,38 @@ export async function mergeStudentProfiles(
 					message: preview.conflicts[0] ?? "These records need review first.",
 				});
 			const primary = preview.primary;
+			const deletedAt = new Date();
+
+			// Shared terms: keep the chosen sheet, move its charges and links
+			// over, and archive the other sheets with their results and attendance.
+			for (const term of preview.sharedTerms) {
+				const kept = term.keepTermFormId;
+				const removed = term.removed.map((sheet) => sheet.termFormId);
+				if (!kept || !removed.length) continue;
+				await tx.financeCharge.updateMany({
+					where: {
+						studentTermFormId: { in: removed },
+						schoolProfileId,
+						deletedAt: null,
+					},
+					data: {
+						studentTermFormId: kept,
+						classroomDepartmentId: term.keptClassroomDepartmentId,
+					},
+				});
+				await tx.financePaymentImportJobRow.updateMany({
+					where: { studentTermFormId: { in: removed } },
+					data: { studentTermFormId: kept },
+				});
+				await tx.enrollmentApplication.updateMany({
+					where: { acceptedTermFormId: { in: removed }, schoolProfileId },
+					data: { acceptedTermFormId: kept },
+				});
+				await tx.studentTermForm.updateMany({
+					where: { id: { in: removed }, schoolProfileId },
+					data: { deletedAt },
+				});
+			}
 
 			// One session form per student and session: reuse the primary's and
 			// re-point the duplicate's term sheets to it.
@@ -326,7 +417,6 @@ export async function mergeStudentProfiles(
 						primarySessions.set(form.schoolSessionId, form.id);
 					}
 				}
-			const deletedAt = new Date();
 			if (retiredSessionForms.length)
 				await tx.studentSessionForm.updateMany({
 					where: { id: { in: retiredSessionForms } },
@@ -378,6 +468,7 @@ export async function mergeStudentProfiles(
 				primaryStudentId: primary.id,
 				mergedStudentIds: duplicateIds,
 				moves: preview.moves,
+				archive: preview.archive,
 			};
 		},
 		{ isolationLevel: "Serializable", maxWait: 10_000, timeout: 60_000 },

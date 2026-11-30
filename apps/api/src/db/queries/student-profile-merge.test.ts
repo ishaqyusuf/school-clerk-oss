@@ -4,7 +4,12 @@ import {
 	previewStudentProfileMerge,
 } from "./student-profile-merge";
 
-function student(id: string, terms: string[], sessions: string[] = []) {
+function student(
+	id: string,
+	terms: string[],
+	sessions: string[] = [],
+	sheet: { results?: number; attendance?: number; charges?: number } = {},
+) {
 	return {
 		id,
 		name: "بلقيس",
@@ -16,6 +21,12 @@ function student(id: string, terms: string[], sessions: string[] = []) {
 			id: `${id}-${term}`,
 			sessionTermId: term,
 			studentSessionFormId: `${id}-session`,
+			classroomDepartmentId: `${id}-class`,
+			_count: {
+				assessmentRecords: sheet.results ?? 0,
+				attendanceList: sheet.attendance ?? 0,
+				financeCharges: sheet.charges ?? 0,
+			},
 			sessionTerm: { title: term, session: { title: "1446" } },
 			classroomDepartment: null,
 		})),
@@ -60,8 +71,56 @@ describe("student profile merge", () => {
 			duplicateStudentIds: ["b"],
 		});
 		expect(preview.canMerge).toBe(false);
-		expect(preview.conflicts).toHaveLength(1);
-		expect(preview.conflicts[0]).toContain("both enrolled in 1446 · term-1");
+		expect(preview.conflicts).toEqual([
+			"Choose which sheet to keep for 1446 · term-1.",
+		]);
+	});
+
+	test("needs one sheet per shared term and archive consent", async () => {
+		const db = {
+			students: {
+				findMany: async () => [
+					student("a", ["term-1"], [], { charges: 1 }),
+					student("b", ["term-1"], [], { results: 4, attendance: 2 }),
+				],
+			},
+		};
+		const input = {
+			primaryStudentId: "a",
+			duplicateStudentIds: ["b"],
+			keepTermForms: { "term-1": "a-term-1" },
+		};
+		const unconfirmed = await previewStudentProfileMerge(context(db), input);
+		expect(unconfirmed.conflicts).toEqual([
+			"Confirm that results and attendance on the removed sheets will be archived.",
+		]);
+		const confirmed = await previewStudentProfileMerge(context(db), {
+			...input,
+			acceptArchive: true,
+		});
+		expect(confirmed.canMerge).toBe(true);
+		expect(confirmed.archive).toMatchObject({
+			sheets: 1,
+			results: 4,
+			attendance: 2,
+		});
+	});
+
+	test("refuses two sheets with charges in one term", async () => {
+		const db = {
+			students: {
+				findMany: async () => [
+					student("a", ["term-1"], [], { charges: 1 }),
+					student("b", ["term-1"], [], { charges: 2 }),
+				],
+			},
+		};
+		const preview = await previewStudentProfileMerge(context(db), {
+			primaryStudentId: "a",
+			duplicateStudentIds: ["b"],
+			keepTermForms: { "term-1": "b-term-1" },
+		});
+		expect(preview.conflicts[0]).toContain("billed twice");
 	});
 
 	test("only admins and registrars can merge", async () => {
@@ -90,6 +149,7 @@ describe("student profile merge", () => {
 			"studentImportJobRow",
 			"enrollmentApplication",
 			"studentSessionForm",
+			"financePaymentImportJobRow",
 		];
 		const tx: any = {
 			$queryRaw: async () => [],
@@ -131,5 +191,61 @@ describe("student profile merge", () => {
 		expect(
 			calls.find(([model]) => model === "students.update")?.[1].where,
 		).toEqual({ id: "b" });
+	});
+});
+
+describe("student profile merge with a shared term", () => {
+	test("moves charges to the kept sheet and archives the other", async () => {
+		const calls: Array<[string, any]> = [];
+		const tx: any = {
+			$queryRaw: async () => [],
+			students: {
+				findMany: async () => [
+					student("a", ["term-1"], ["session-1"], { results: 3 }),
+					student("b", ["term-1"], ["session-1"], { charges: 1 }),
+				],
+				update: async () => ({}),
+			},
+			notificationContact: { findMany: async () => [] },
+		};
+		for (const model of [
+			"studentTermForm",
+			"studentAssessmentRecord",
+			"studentAssessmentRecordHistory",
+			"financeCharge",
+			"financePayment",
+			"studentGuardians",
+			"studentWithdrawal",
+			"studentImportJobRow",
+			"enrollmentApplication",
+			"studentSessionForm",
+			"financePaymentImportJobRow",
+		])
+			tx[model] = {
+				updateMany: async (args: any) => {
+					calls.push([model, args]);
+					return { count: 1 };
+				},
+				update: async () => ({}),
+			};
+		await mergeStudentProfiles(
+			context({ $transaction: async (callback: any) => callback(tx) }),
+			{
+				primaryStudentId: "a",
+				duplicateStudentIds: ["b"],
+				keepTermForms: { "term-1": "b-term-1" },
+				acceptArchive: true,
+			},
+		);
+		const charge = calls.find(([model]) => model === "financeCharge")?.[1];
+		expect(charge.where.studentTermFormId).toEqual({ in: ["a-term-1"] });
+		expect(charge.data).toEqual({
+			studentTermFormId: "b-term-1",
+			classroomDepartmentId: "b-class",
+		});
+		const archived = calls.find(
+			([model, args]) => model === "studentTermForm" && args.data.deletedAt,
+		)?.[1];
+		expect(archived.where.id).toEqual({ in: ["a-term-1"] });
 	});
 });

@@ -24,6 +24,7 @@ import { useMediaQuery } from "@school-clerk/ui/hooks/use-media-query";
 import { RadioGroup, RadioGroupItem } from "@school-clerk/ui/radio-group";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useState } from "react";
+import { CheckField } from "./choice-select";
 
 type Props = {
 	studentId: string;
@@ -109,12 +110,36 @@ function MergeBody({
 	}, [list, primary, studentId]);
 	const duplicates = [...included].filter((id) => id !== primary);
 	const ready = Boolean(primary && included.has(primary) && duplicates.length);
+	const [keep, setKeep] = useState<Record<string, string>>({});
+	const [acceptArchive, setAcceptArchive] = useState(false);
+	const request = {
+		primaryStudentId: primary ?? "",
+		duplicateStudentIds: duplicates,
+		keepTermForms: keep,
+		acceptArchive,
+	};
 	const preview = useQuery(
-		trpc.students.previewProfileMerge.queryOptions(
-			{ primaryStudentId: primary ?? "", duplicateStudentIds: duplicates },
-			{ enabled: ready },
-		),
+		trpc.students.previewProfileMerge.queryOptions(request, {
+			enabled: ready,
+			placeholderData: (previous) => previous,
+		}),
 	);
+	const shared = ready ? (preview.data?.sharedTerms ?? []) : [];
+	// Default each shared term to the kept record's sheet; the reviewer can change it.
+	useEffect(() => {
+		const missing = shared.filter((term) => !keep[term.sessionTermId]);
+		if (!missing.length) return;
+		setKeep((previous) => {
+			const next = { ...previous };
+			for (const term of missing)
+				next[term.sessionTermId] =
+					term.sheets.find((sheet) => sheet.studentId === primary)
+						?.termFormId ??
+					term.sheets[0]?.termFormId ??
+					"";
+			return next;
+		});
+	}, [shared, keep, primary]);
 	const merge = useMutation(
 		trpc.students.mergeProfiles.mutationOptions({
 			onSuccess(result) {
@@ -232,6 +257,83 @@ function MergeBody({
 					);
 				})}
 			</RadioGroup>
+			{shared.length > 0 && (
+				<section aria-label="Sheets in the same term" className="grid gap-2">
+					<h3 className="font-medium text-sm">Choose the sheet to keep</h3>
+					<p className="text-muted-foreground text-xs">
+						These copies are enrolled in the same term. Charges move to the kept
+						sheet. Results and attendance stay with the removed sheet as an
+						archive.
+					</p>
+					{shared.map((term) => (
+						<fieldset
+							key={term.sessionTermId}
+							className="grid gap-1 rounded-md border p-2"
+						>
+							<legend className="px-1 text-xs font-medium">
+								<bdi>{term.term}</bdi>
+							</legend>
+							<RadioGroup
+								value={keep[term.sessionTermId] ?? ""}
+								onValueChange={(value) =>
+									setKeep((previous) => ({
+										...previous,
+										[term.sessionTermId]: value,
+									}))
+								}
+							>
+								{term.sheets.map((sheet) => (
+									<div
+										key={sheet.termFormId}
+										className="flex items-start gap-2 text-sm"
+									>
+										<RadioGroupItem
+											id={`sheet-${sheet.termFormId}`}
+											value={sheet.termFormId}
+											className="mt-0.5"
+										/>
+										<label
+											htmlFor={`sheet-${sheet.termFormId}`}
+											className="grid"
+										>
+											<span>
+												<bdi>{sheet.classroom ?? "No class"}</bdi>
+												{" · "}
+												<bdi className="text-muted-foreground">
+													{sheet.studentName}
+												</bdi>
+												{sheet.studentId === primary && (
+													<Badge variant="secondary" className="ml-1">
+														Kept record
+													</Badge>
+												)}
+											</span>
+											<span className="text-muted-foreground text-xs">
+												{sheet.results} results · {sheet.attendance} attendance
+												· {sheet.charges} charges
+											</span>
+										</label>
+									</div>
+								))}
+							</RadioGroup>
+						</fieldset>
+					))}
+					{(preview.data?.archive.results ?? 0) +
+						(preview.data?.archive.attendance ?? 0) >
+						0 && (
+						<CheckField
+							checked={acceptArchive}
+							onCheckedChange={setAcceptArchive}
+						>
+							Archive {preview.data?.archive.results} results and{" "}
+							{preview.data?.archive.attendance} attendance records on the
+							removed
+							{preview.data?.archive.sheets === 1 ? " sheet" : " sheets"}. They
+							are kept but no longer appear for the student.
+						</CheckField>
+					)}
+				</section>
+			)}
 			{ready && preview.data && (
 				<div className="rounded-md bg-muted/40 p-3 text-sm">
 					{preview.data.canMerge ? (
@@ -243,6 +345,8 @@ function MergeBody({
 							<bdi className="font-medium">{primaryName}</bdi>, then removes{" "}
 							{duplicates.length} duplicate{" "}
 							{duplicates.length === 1 ? "record" : "records"}.
+							{preview.data.archive.sheets > 0 &&
+								` ${preview.data.archive.sheets} same-term ${preview.data.archive.sheets === 1 ? "sheet is" : "sheets are"} archived and ${preview.data.archive.chargesMoved} charges move to the kept ${preview.data.archive.sheets === 1 ? "sheet" : "sheets"}.`}
 						</p>
 					) : (
 						<ul role="alert" className="grid gap-1 text-destructive">
@@ -273,11 +377,7 @@ function MergeBody({
 							!ready || !preview.data?.canMerge || merge.isPending || !primary
 						}
 						onClick={() =>
-							primary &&
-							merge.mutate({
-								primaryStudentId: primary,
-								duplicateStudentIds: duplicates,
-							})
+							primary && merge.mutate({ ...request, primaryStudentId: primary })
 						}
 					>
 						{merge.isPending
