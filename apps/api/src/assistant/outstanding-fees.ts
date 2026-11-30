@@ -214,7 +214,7 @@ export async function readOutstandingFees(
 		>(Prisma.sql`WITH owing AS (${owing})
 			SELECT SUM(due) AS total, COUNT(DISTINCT sid) AS students,
 				COUNT(DISTINCT sid || ':' || COALESCE(cid, '')) AS rows,
-				COUNT(*) AS charges, COUNT(DISTINCT cid) AS classes FROM owing`),
+				COUNT(*) AS charges, COUNT(DISTINCT COALESCE(cid, '')) AS classes FROM owing`),
 		ctx.db.$queryRaw<
 			{
 				cid: string | null;

@@ -708,7 +708,7 @@ export function buildAccountTools(
 		}),
 		readOutstandingFees: tool({
 			description:
-				"List students who still owe fees, with each student's outstanding amount, class totals and an overall total computed from the fee ledger. Filter by term (current by default, previous, named with termName, or all), by classroom name, and by fee name such as Tuition or a fee type. Use this for who owes, defaulters or debtors. Only the largest balances are listed; totals cover every match.",
+				"List students who still owe fees, with each student's outstanding amount, class totals and an overall total computed from the fee ledger. Filter by term (current by default, previous, named with termName, or all), by classroom name exactly as written including any arm letter, and by fee name such as Tuition or a fee type. Use this for who owes, defaulters or debtors. Only the largest balances are listed; totals cover every match. The chat shows the result as a card with the full list, so reply with a short summary instead of repeating the rows.",
 			inputSchema: outstandingFeesQuery,
 			execute: async (input) => {
 				await assertAccess("readOutstandingFees");

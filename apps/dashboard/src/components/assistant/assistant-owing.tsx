@@ -27,8 +27,8 @@ function filterChips(data: OutstandingFeesResult) {
 	].filter((chip): chip is string => Boolean(chip));
 }
 
-const plural = (count: number, word: string) =>
-	`${count.toLocaleString()} ${word}${count === 1 ? "" : "s"}`;
+const plural = (count: number, one: string, many = `${one}s`) =>
+	`${count.toLocaleString()} ${count === 1 ? one : many}`;
 
 /** Compact transcript card. The full list opens in the review tray. */
 export function AssistantOwingCard({
@@ -56,7 +56,7 @@ export function AssistantOwingCard({
 							? "No outstanding balances"
 							: [
 									plural(data.studentCount, "student"),
-									plural(data.classCount, "class"),
+									plural(data.classCount, "class", "classes"),
 								].join(" · ")}
 					</p>
 				</div>
@@ -83,8 +83,8 @@ export function AssistantOwingCard({
 								key={row.classroomId ?? "none"}
 								className="flex min-w-0 items-center justify-between gap-3"
 							>
-								<span dir="auto" className="truncate">
-									{row.name}
+								<span className="truncate">
+									<bdi>{row.name}</bdi>
 									<span className="ms-1 text-xs text-muted-foreground">
 										· {row.studentCount}
 									</span>
@@ -96,7 +96,7 @@ export function AssistantOwingCard({
 						))}
 						{data.classes.length > 3 && (
 							<li className="text-xs text-muted-foreground">
-								+{plural(data.classes.length - 3, "more class")}
+								+{plural(data.classes.length - 3, "more class", "more classes")}
 							</li>
 						)}
 					</ul>
@@ -164,8 +164,8 @@ export function AssistantOwingList({
 					className="min-w-0"
 				>
 					<h4 className="sticky top-0 z-[1] flex items-baseline justify-between gap-3 border-b bg-card py-2 text-xs font-medium">
-						<span dir="auto" className="truncate">
-							{group.name}
+						<span className="truncate">
+							<bdi>{group.name}</bdi>
 							<span className="ms-1 text-muted-foreground">
 								·{" "}
 								{group.students.length < group.studentCount

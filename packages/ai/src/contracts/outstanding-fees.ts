@@ -9,7 +9,11 @@ export const outstandingFeesQuery = z
 	.object({
 		term: z.enum(["current", "previous", "named", "all"]).default("current"),
 		termName: text.optional(),
-		classroom: text.optional(),
+		classroom: text
+			.optional()
+			.describe(
+				"Class exactly as the user wrote it, keeping any arm letter such as A or ب. A name without an arm includes every arm.",
+			),
 		fee: text.optional(),
 		feeType: z.enum(["TUITION_FEE", "BOOK", "SERVICE", "OTHER"]).optional(),
 	})
