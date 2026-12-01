@@ -37,3 +37,10 @@ export const getModelSelection = getAiModelSelection;
 export function getSchoolAiReceiptModel() {
   return process.env.OPENAI_API_KEY?.trim() ? openai.responses("gpt-4.1-mini") : null;
 }
+
+/** Voice-note dictation uses the same server-only OpenAI key as the receipt reader. */
+export function getSchoolAiTranscriptionModel() {
+  return process.env.OPENAI_API_KEY?.trim()
+    ? openai.transcription("gpt-4o-mini-transcribe")
+    : null;
+}

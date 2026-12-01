@@ -13,7 +13,8 @@
     "./tools": "./src/tools/index.ts",
     "./workflows": "./src/workflows/index.ts",
     "./contracts": "./src/contracts/assistant.ts",
-    "./contracts/attachments": "./src/contracts/attachments.ts"
+    "./contracts/attachments": "./src/contracts/attachments.ts",
+    "./contracts/voice-notes": "./src/contracts/voice-notes.ts"
   },
   "scripts": {
     "clean": "rm -rf .turbo node_modules",

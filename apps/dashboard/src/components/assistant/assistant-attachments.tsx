@@ -11,13 +11,17 @@ import { Button } from "@school-clerk/ui/button";
 import { FileSpreadsheet, Paperclip, X } from "lucide-react";
 import Link from "next/link";
 import type { useAssistantController } from "./use-assistant-controller";
+import { isVoiceNoteFile, VOICE_NOTE_ACCEPT } from "./assistant-voice-note";
 export type AssistantAttachmentActions = { upload: (file: File) => void };
 export function AssistantAttachments({
 	controller: c,
 	ref,
+	onAudio,
 }: {
 	controller: ReturnType<typeof useAssistantController>;
 	ref?: Ref<AssistantAttachmentActions>;
+	/** Audio becomes a voice-note transcript instead of a stored attachment. */
+	onAudio?: (file: File) => void;
 }) {
 	const fileInput = useRef<HTMLInputElement>(null);
 	const uploadLock = useRef(false);
@@ -36,6 +40,11 @@ export function AssistantAttachments({
 	const liveKey = useRef(workspaceKey);
 	liveKey.current = workspaceKey;
 	async function upload(file: File) {
+		if (onAudio && isVoiceNoteFile(file)) {
+			if (fileInput.current) fileInput.current.value = "";
+			onAudio(file);
+			return;
+		}
 		if (uploadLock.current || c.busy) return;
 		uploadLock.current = true;
 		setUploading(true);
@@ -83,7 +92,7 @@ export function AssistantAttachments({
 			<input
 				ref={fileInput}
 				type="file"
-				accept=".txt,.csv,.xlsx,.pdf,.png,.jpg,.jpeg"
+				accept={`.txt,.csv,.xlsx,.pdf,.png,.jpg,.jpeg${onAudio ? `,${VOICE_NOTE_ACCEPT}` : ""}`}
 				className="sr-only"
 				aria-label="Attach a file"
 				onChange={(e) => {

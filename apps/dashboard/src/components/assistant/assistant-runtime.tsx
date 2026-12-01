@@ -36,6 +36,12 @@ import { AssistantFiles } from "./assistant-files";
 import { AssistantExports } from "./assistant-exports";
 import { AssistantSettings } from "./assistant-settings";
 import { AssistantAttachments, type AssistantAttachmentActions } from "./assistant-attachments";
+import {
+	useAssistantVoiceNote,
+	VoiceNoteBar,
+	VoiceNoteButton,
+	VoiceNoteNotice,
+} from "./assistant-voice-note";
 import { AssistantAnswer } from "./assistant-answer";
 import { owingPaymentPrompt } from "./assistant-owing";
 import { mergeAssistantRecords } from "@school-clerk/ai/contracts";
@@ -117,6 +123,21 @@ export function AssistantRuntime() {
 	const preferences = useQuery(c.trpc.assistant.preferences.queryOptions());
 	const end = useRef<HTMLDivElement>(null);
 	const composer = useRef<HTMLTextAreaElement>(null);
+	// Dictation fills an editable draft; nothing is sent until the user sends it.
+	const voice = useAssistantVoiceNote(c, (text) => {
+		const current = composer.current?.value ?? state.draft;
+		const draft = current.trim() ? `${current.trimEnd()}\n${text}` : text;
+		state.set({ draft });
+		requestAnimationFrame(() => {
+			composer.current?.focus({ preventScroll: true });
+			composer.current?.setSelectionRange(draft.length, draft.length);
+		});
+	});
+	const dismissVoice = voice.dismiss;
+	const voiceLabelShown = voice.notice?.kind === "voice";
+	useEffect(() => {
+		if (voiceLabelShown && !state.draft.trim()) dismissVoice();
+	}, [voiceLabelShown, state.draft, dismissVoice]);
 	const scroll = useRef<HTMLDivElement>(null);
 	const sticky = useRef(true);
 	useEffect(() => {
@@ -534,7 +555,12 @@ export function AssistantRuntime() {
 				)}
 			>
 				<div className="mx-auto max-w-3xl">
-					<AssistantAttachments controller={c} ref={attachments} />
+					<AssistantAttachments
+						controller={c}
+						ref={attachments}
+						onAudio={voice.upload}
+					/>
+					<VoiceNoteNotice voice={voice} />
 					<Textarea
 						data-assistant-composer
 						ref={composer}
@@ -555,6 +581,7 @@ export function AssistantRuntime() {
 						}}
 						className="max-h-40 min-h-20 resize-none border-0 shadow-none focus-visible:ring-0"
 					/>
+					<VoiceNoteBar voice={voice}>
 					<div className="mt-2 flex items-center justify-between gap-2">
 						<div className="flex items-center gap-1">
 							<Button
@@ -586,6 +613,17 @@ export function AssistantRuntime() {
 								</Button>
 							)}
 						</div>
+						<div className="flex items-center gap-1">
+						<VoiceNoteButton
+							voice={voice}
+							disabled={
+								c.busy ||
+								c.bootstrap.isError ||
+								c.bootstrap.isPending ||
+								c.detail.data?.status === "archived" ||
+								c.detail.data?.protocolVersion === 1
+							}
+						/>
 						{c.busy ? (
 							<Button
 								type="button"
@@ -610,7 +648,9 @@ export function AssistantRuntime() {
 								<ArrowUp className="size-4" />
 							</Button>
 						)}
+						</div>
 					</div>
+					</VoiceNoteBar>
 					{c.detail.data?.protocolVersion === 1 && (
 						<p className="mt-2 text-xs text-muted-foreground">
 							Historical conversation. Start a new chat to continue with the new
