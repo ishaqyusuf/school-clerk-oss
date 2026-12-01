@@ -3,14 +3,16 @@ import { resolveStaffAcademicAccess } from "@school-clerk/db";
 import type { TRPCContext } from "../trpc/init";
 import { tryGetCurrentUserContext } from "./notifications";
 
-async function getTeacherStaffProfile(ctx: TRPCContext) {
-  const currentUser = await tryGetCurrentUserContext(ctx);
+type AcademicActor = Pick<NonNullable<TRPCContext["currentUser"]>, "email" | "role">;
 
-  if (currentUser?.user.role !== "Teacher") {
+async function getTeacherStaffProfile(ctx: TRPCContext, verifiedActor?: AcademicActor) {
+  const user = verifiedActor ?? (await tryGetCurrentUserContext(ctx))?.user;
+
+  if (user?.role?.toLowerCase() !== "teacher") {
     return null;
   }
 
-  if (!ctx.profile.schoolId || !currentUser.user.email) {
+  if (!ctx.profile.schoolId || !user.email) {
     throw new TRPCError({
       code: "FORBIDDEN",
       message: "Teacher access could not be resolved for this school term.",
@@ -22,7 +24,7 @@ async function getTeacherStaffProfile(ctx: TRPCContext) {
       deletedAt: null,
       schoolProfileId: ctx.profile.schoolId,
       email: {
-        equals: currentUser.user.email,
+        equals: user.email,
         mode: "insensitive",
       },
     },
@@ -44,8 +46,9 @@ async function getTeacherStaffProfile(ctx: TRPCContext) {
 export async function getTeacherAcademicAccess(
   ctx: TRPCContext,
   sessionTermId?: string | null,
+  verifiedActor?: AcademicActor,
 ) {
-  const staffProfile = await getTeacherStaffProfile(ctx);
+  const staffProfile = await getTeacherStaffProfile(ctx, verifiedActor);
   if (!staffProfile) return null;
 
   const schoolProfileId = ctx.profile.schoolId;

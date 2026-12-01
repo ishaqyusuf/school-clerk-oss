@@ -17,6 +17,7 @@ export * from "./activity-feed";
 export * from "./activity-notification-rules";
 export * from "./notification-contacts";
 export * from "./staff-academic-access";
+export * from "./staff-academic-access-batch";
 export * from "./staff-academic-access-assignments";
 export * from "./tenants";
 export * from "./website";

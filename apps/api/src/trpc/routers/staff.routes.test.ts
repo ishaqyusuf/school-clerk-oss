@@ -65,59 +65,14 @@ function createStaffListCtx() {
 					},
 				],
 			},
-			staffTermProfile: {
-				findFirst: async () => ({
-					id: "staff-term-1",
-					academicAccessGrants: [
-						{
-							scope: "CLASS",
-							classRoomId: "class-1",
-							classRoomDepartmentId: null,
-							subjectId: null,
-							departmentSubjectId: null,
-						},
-					],
-					classroomsProfiles: [],
-				}),
-			},
-			staffSubject: {
-				findMany: async () => [],
-			},
+			$queryRaw: async () => [
+				{ profile: "staff-term-1", department: "science", offering: "science-math" },
+			],
 			classRoomDepartment: {
-				findMany: async (query: any) => {
-					if (query.where.classRoomsId?.in) {
-						return [{ id: "science" }];
-					}
-
-					return [
-						{
-							departmentName: "Science",
-							classRoom: {
-								name: "SS 1",
-							},
-						},
-					];
-				},
+				findMany: async () => [{ id: "science", departmentName: "Science", classRoom: { name: "SS 1" } }],
 			},
 			departmentSubject: {
-				findMany: async (query: any) => {
-					if (query.where.classRoomDepartmentId?.in) {
-						return [
-							{
-								id: "science-math",
-								classRoomDepartmentId: "science",
-							},
-						];
-					}
-
-					return [
-						{
-							subject: {
-								title: "Mathematics",
-							},
-						},
-					];
-				},
+				findMany: async () => [{ id: "science-math", subject: { title: "Mathematics" } }],
 			},
 		},
 	};

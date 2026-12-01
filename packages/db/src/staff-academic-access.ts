@@ -7,7 +7,7 @@ type StaffAcademicAccessScope =
   | "DEPARTMENT_SUBJECT";
 
 type ResolveStaffAcademicAccessInput = {
-  db: Database;
+  db: Pick<Database, "staffTermProfile" | "staffSubject" | "classRoomDepartment" | "departmentSubject">;
   staffProfileId: string;
   schoolProfileId: string;
   schoolSessionId: string;
@@ -27,6 +27,7 @@ export async function resolveStaffAcademicAccess({
   sessionTermId,
 }: ResolveStaffAcademicAccessInput): Promise<StaffAcademicAccess> {
   const staffTermProfile = await db.staffTermProfile.findFirst({
+    orderBy: { id: "asc" },
     where: {
       deletedAt: null,
       schoolSessionId,

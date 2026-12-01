@@ -62,6 +62,7 @@ import { classroomDisplayName } from "@school-clerk/utils";
 import {
   classroomDepartmentListOrderBy,
   resolveStaffAcademicAccess,
+  resolveStaffTermProfileAccess,
 } from "@school-clerk/db";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
@@ -281,6 +282,7 @@ export const assessmentRouter = createTRPCRouter({
         },
         select: {
           id: true,
+          schoolSessionId: true,
           sessionTerm: {
             select: {
               id: true,
@@ -316,27 +318,32 @@ export const assessmentRouter = createTRPCRouter({
           endDate: term.endDate,
         }));
 
-      const effectiveAccessByTerm = new Map<string, string[]>();
-      const subjectAccessByTerm = new Map<string, string[]>();
-      await Promise.all(
-        terms.map(async (term) => {
-          if (!term.sessionId) return;
-
-          const access = await resolveStaffAcademicAccess({
-            db: ctx.db,
-            staffProfileId: staffProfile.id,
-            schoolProfileId: ctx.profile.schoolId!,
-            schoolSessionId: term.sessionId,
-            sessionTermId: term.id,
-          });
-
-          effectiveAccessByTerm.set(term.id, access.classRoomDepartmentIds);
-          subjectAccessByTerm.set(term.id, access.departmentSubjectIds);
-        }),
-      );
-      const effectiveClassroomIds = Array.from(
-        new Set(Array.from(effectiveAccessByTerm.values()).flat()),
-      );
+      const requested = terms.find((term) => term.id === input?.termId);
+      const preferred = requested ?? terms.find((term) => term.id === ctx.profile.termId);
+      let chosen = preferred ?? findCurrentDatedTerm(terms);
+      if (chosen && !preferred && terms.length > 1) {
+        const validProfiles = termProfiles.filter((profile) =>
+          profile.sessionTerm.session?.id === profile.schoolSessionId,
+        );
+        const accessByProfile = await resolveStaffTermProfileAccess(
+          ctx.db, ctx.profile.schoolId, validProfiles.map((profile) => profile.id),
+        );
+        const assignedTerms = new Set(validProfiles
+          .filter((profile) => accessByProfile.has(profile.id))
+          .map((profile) => profile.sessionTerm.id));
+        if (!assignedTerms.has(chosen.id)) {
+          chosen = terms.find((term) => assignedTerms.has(term.id)) ?? chosen;
+        }
+      }
+      const defaultTermId = chosen?.id ?? null;
+      const access = chosen?.sessionId ? await resolveStaffAcademicAccess({
+        db: ctx.db,
+        staffProfileId: staffProfile.id,
+        schoolProfileId: ctx.profile.schoolId,
+        schoolSessionId: chosen.sessionId,
+        sessionTermId: chosen.id,
+      }) : { classRoomDepartmentIds: [], departmentSubjectIds: [] };
+      const effectiveClassroomIds = access.classRoomDepartmentIds;
       const effectiveClassrooms = effectiveClassroomIds.length
         ? await ctx.db.classRoomDepartment.findMany({
             where: {
@@ -368,65 +375,16 @@ export const assessmentRouter = createTRPCRouter({
         effectiveClassrooms.map((classroom) => [classroom.id, classroom]),
       );
 
-      const classroomsByTerm = new Map<
-        string,
-        Array<{
-          id: string;
-          departmentName: string | null;
-          departmentLevel: number | null;
-          classRoom: {
-            id: string;
-            name: string | null;
-            classLevel: number | null;
-          } | null;
-          displayName: string;
-        }>
-      >();
-
-      for (const [termId, classroomIds] of effectiveAccessByTerm) {
-        for (const classroomId of classroomIds) {
-          const department = effectiveClassroomById.get(classroomId);
-          if (!department) continue;
-
-          const termClassrooms = classroomsByTerm.get(termId) ?? [];
-          if (
-            termClassrooms.some((classroom) => classroom.id === department.id)
-          ) {
-            continue;
-          }
-
-          termClassrooms.push({
-            ...department,
-            displayName: classroomDisplayName({
-              className: department.classRoom?.name,
-              departmentName: department.departmentName,
-            }),
-          });
-          classroomsByTerm.set(termId, termClassrooms);
-        }
-      }
-
-      const requestedTermId = input?.termId ?? null;
-      const cookieTermId = ctx.profile.termId ?? null;
-      const currentDatedTerm = findCurrentDatedTerm(terms);
-      const hasTerm = (termId?: string | null) =>
-        !!termId && terms.some((term) => term.id === termId);
-      const firstAssignedTermId =
-        terms.find((term) => (classroomsByTerm.get(term.id)?.length ?? 0) > 0)
-          ?.id ?? null;
-      const currentDatedTermId = currentDatedTerm?.id ?? null;
-      const defaultTermId =
-        (hasTerm(requestedTermId) ? requestedTermId : null) ??
-        (hasTerm(cookieTermId) ? cookieTermId : null) ??
-        (currentDatedTermId
-          ? (classroomsByTerm.get(currentDatedTermId)?.length ?? 0) > 0
-            ? currentDatedTermId
-            : (firstAssignedTermId ?? currentDatedTermId)
-          : null);
-
-      const classrooms = defaultTermId
-        ? (classroomsByTerm.get(defaultTermId) ?? [])
-        : [];
+      const classrooms = effectiveClassroomIds.flatMap((id) => {
+        const department = effectiveClassroomById.get(id);
+        return department ? [{
+          ...department,
+          displayName: classroomDisplayName({
+            className: department.classRoom?.name,
+            departmentName: department.departmentName,
+          }),
+        }] : [];
+      });
 
       return {
         scoped: true,
@@ -435,7 +393,7 @@ export const assessmentRouter = createTRPCRouter({
           ctx,
           defaultTermId,
           classrooms,
-          defaultTermId ? (subjectAccessByTerm.get(defaultTermId) ?? []) : [],
+          access.departmentSubjectIds,
         ),
         defaultTermId,
         defaultDepartmentId: classrooms[0]?.id ?? null,

@@ -1,3 +1,5 @@
+import { getClassroomReportSheets } from "@api/db/queries/report-sheet";
+import { TRPCError } from "@trpc/server";
 import { toReportCardRenderProps } from "@/features/report-card/report-card-data";
 import { buildStudentReportsById } from "@/features/student-report/report-model";
 import {
@@ -34,7 +36,7 @@ const paramsSchema = z.object({
 });
 
 const unavailable = (error: unknown) => {
-	const code = error instanceof TRPCClientError ? error.data?.code : undefined;
+	const code = error instanceof TRPCError ? error.code : error instanceof TRPCClientError ? error.data?.code : undefined;
 	if (typeof code !== "string") return null;
 	const status =
 		code === "UNAUTHORIZED"
@@ -108,15 +110,10 @@ export async function GET(req: NextRequest) {
 				classRoom: { select: { name: true } },
 			},
 		}),
-		Promise.all(
-			departmentIds.map((departmentId) =>
-				getQueryClient().fetchQuery(
-					trpc.assessments.getClassroomReportSheet.queryOptions({
-						departmentId,
-						sessionTermId: termId,
-					}),
-				),
-			),
+		getClassroomReportSheets(
+			{ db: prisma, profile: { schoolId: auth.schoolId, authSessionId: context.authSessionId } },
+			departmentIds,
+			termId,
 		),
 		getQueryClient().fetchQuery(
 			trpc.reportCards.getPrintContext.queryOptions({ termId, departmentIds }),

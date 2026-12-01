@@ -51,3 +51,5 @@ In a same-process index-on/off/off/on comparison, the two single-column endpoint
 | Search and activity filters | Case-insensitive substring and JSON-path predicates can scan tenant subsets. The activity feed already has school/date, school/user/date and school/type/date indexes. Broad aggregates and tiny lookup tables can legitimately scan. Table-level counters alone do not establish that a particular route needs a new index. |
 
 No production mutation, email, payment, purge or job was triggered to benchmark an endpoint. For classroom plans PostgreSQL replayed the captured write SQL only on disposable synthetic data inside a rolled-back transaction. Production plan verification uses a read-only transaction with a statement timeout. Client-side network latency, production authenticated endpoint percentiles, CPU per 1,000 invocations and a route-specific production request denominator were unavailable.
+
+[Follow-up measurements and permission checks for the staff directory, teacher term selection and multi-department PDFs](../2026-12-01-staff-and-report-queries/README.md).

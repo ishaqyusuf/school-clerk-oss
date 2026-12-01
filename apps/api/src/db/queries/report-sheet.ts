@@ -1,10 +1,8 @@
 import type { TRPCContext } from "@api/trpc/init";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
-import {
-  assertTeacherCanAccessClassroomDepartment,
-  getTeacherAcademicAccess,
-} from "../../lib/teacher-authorization";
+import { getTeacherAcademicAccess } from "../../lib/teacher-authorization";
+import { getCurrentUserContext } from "../../lib/notifications";
 
 export const getClassroomReportSheetSchema = z.object({
   departmentId: z.string(),
@@ -18,37 +16,43 @@ export async function getClassroomReportSheet(
   ctx: TRPCContext,
   query: GetClassroomReportSheetSchema
 ) {
+  const sheets = await getClassroomReportSheets(ctx, [query.departmentId], query.sessionTermId);
+  return sheets[0]!;
+}
+
+// Called only behind the report module guard. Read the complete authorized
+// rosters so student ranks are calculated against their whole department.
+export async function getClassroomReportSheets(
+  ctx: TRPCContext,
+  departmentIds: string[],
+  sessionTermId: string,
+) {
   const schoolId = ctx.profile.schoolId;
   if (!schoolId) throw new TRPCError({ code: "UNAUTHORIZED", message: "School context is required." });
+  const actor = ctx.currentUser ?? (await getCurrentUserContext(ctx)).user;
   const term = await ctx.db.sessionTerm.findFirst({
-    where: { id: query.sessionTermId, schoolId, deletedAt: null },
-    select: { id: true },
+    where: { id: sessionTermId, schoolId, deletedAt: null },
+    select: { sessionId: true },
   });
   if (!term) throw new TRPCError({ code: "NOT_FOUND", message: "Report term not found." });
-  await assertTeacherCanAccessClassroomDepartment(
-    ctx,
-    query.departmentId,
-    query.sessionTermId,
-  );
-  const teacherAccess = await getTeacherAcademicAccess(
-    ctx,
-    query.sessionTermId,
-  );
-
-  const { db } = ctx;
-  const department = await db.classRoomDepartment.findFirst({
-    where: {
-      id: query.departmentId,
-      schoolProfileId: schoolId,
-      deletedAt: null,
-    },
+  const teacherAccess = await getTeacherAcademicAccess({
+    ...ctx, profile: { ...ctx.profile, termId: sessionTermId, sessionId: term.sessionId ?? undefined },
+  }, sessionTermId, actor);
+  if (teacherAccess) {
+    const allowed = new Set(teacherAccess.classRoomDepartmentIds);
+    if (departmentIds.some((id) => !allowed.has(id))) {
+      throw new TRPCError({ code: "FORBIDDEN", message: "This classroom is not assigned to your teacher profile." });
+    }
+  }
+  const departments = await ctx.db.classRoomDepartment.findMany({
+    where: { id: { in: departmentIds }, schoolProfileId: schoolId, deletedAt: null },
     select: {
+      id: true,
       departmentName: true,
       subjects: {
         where: {
           deletedAt: null,
-          classRoomDepartmentId: query.departmentId,
-          sessionTermId: query.sessionTermId,
+          sessionTermId,
           ...(teacherAccess
             ? {
                 id: {
@@ -90,7 +94,7 @@ export async function getClassroomReportSheet(
                 where: {
                   deletedAt: null,
                   studentTermForm: {
-                    sessionTermId: query.sessionTermId,
+                    sessionTermId,
                   },
                 },
                 select: {
@@ -124,7 +128,7 @@ export async function getClassroomReportSheet(
           },
         ],
         where: {
-          sessionTermId: query.sessionTermId,
+          sessionTermId,
           deletedAt: null,
           registrationReviewStatus: { not: "REJECTED" },
           student: {
@@ -151,17 +155,10 @@ export async function getClassroomReportSheet(
     },
   });
 
-  if (!department) throw new TRPCError({ code: "NOT_FOUND", message: "Report classroom not found." });
-
-  // const duplicateTermSheets =
-  department.studentTermForms.map((stf) => {
-    const dups = department.studentTermForms.filter(
-      (s) => s.student?.id === stf?.student?.id
-    );
-
-    if (dups.length > 1) {
-      // duplicates found
-    }
+  const byId = new Map(departments.map(({ id, ...sheet }) => [id, sheet]));
+  return departmentIds.map((id) => {
+    const sheet = byId.get(id);
+    if (!sheet) throw new TRPCError({ code: "NOT_FOUND", message: "Report classroom not found." });
+    return sheet;
   });
-  return department;
 }

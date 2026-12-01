@@ -1,5 +1,6 @@
+import { getClassroomReportSheets } from "@api/db/queries/report-sheet";
+import { TRPCError } from "@trpc/server";
 import { dashboardAccessErrorResponse, requireDashboardModules } from "@/lib/module-access";
-import { getQueryClient, trpc } from "@/trpc/server";
 import { configs } from "@/configs";
 import { buildStudentReportsById } from "@/features/student-report/report-model";
 import { prisma } from "@school-clerk/db";
@@ -21,7 +22,6 @@ import {
   resolveReportCardConfig,
   resolveReportComment,
 } from "@school-clerk/utils/report-card";
-import { TRPCClientError } from "@trpc/client";
 
 const paramsSchema = z.object({
   termFormIds: z
@@ -127,15 +127,10 @@ export async function GET(req: NextRequest) {
         },
       },
     }),
-    Promise.all(
-      departmentIds.map((departmentId) =>
-        getQueryClient().fetchQuery(
-          trpc.assessments.getClassroomReportSheet.queryOptions({
-            departmentId,
-            sessionTermId: termId,
-          }),
-        ),
-      ),
+    getClassroomReportSheets(
+      { db: prisma, profile: { schoolId: auth.schoolId, authSessionId: context.authSessionId } },
+      departmentIds,
+      termId,
     ),
 			prisma.schoolProfile.findFirst({
 				where: {
@@ -148,7 +143,7 @@ export async function GET(req: NextRequest) {
 				},
 			}),
   ]).catch((error: unknown) => {
-    const code = error instanceof TRPCClientError ? error.data?.code : undefined;
+    const code = error instanceof TRPCError ? error.code : undefined;
     if (typeof code === "string" && ["UNAUTHORIZED", "FORBIDDEN", "NOT_FOUND"].includes(code)) {
       const status = code === "UNAUTHORIZED" ? 401 : code === "FORBIDDEN" ? 403 : 404;
       return NextResponse.json({ error: "The requested reports are unavailable." }, { status });

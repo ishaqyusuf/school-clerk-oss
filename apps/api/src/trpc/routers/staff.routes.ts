@@ -4,6 +4,7 @@ import {
 	classroomListOrderBy,
 	mapStaffAcademicAccessGrantsToAssignments,
 	resolveStaffAcademicAccess,
+	resolveStaffTermProfileAccess,
 } from "@school-clerk/db";
 import {
 	STAFF_CLASSROOM_SUBJECT_ACCESS_MODES,
@@ -27,6 +28,14 @@ function roleSupportsAssignments(role: string) {
 	return STAFF_ASSIGNMENT_ROLES.includes(
 		role as (typeof STAFF_ASSIGNMENT_ROLES)[number],
 	);
+}
+
+function orderedAccessLabels(ids: Set<string> | undefined, labels: Map<string, { index: number; label: string }>) {
+	const matches = Array.from(ids ?? []).flatMap((id) => {
+		const match = labels.get(id);
+		return match?.label ? [match] : [];
+	});
+	return matches.sort((a, b) => a.index - b.index).map((match) => match.label);
 }
 
 function resolveOnboardingStatus({
@@ -533,6 +542,7 @@ export const staffRouter = createTRPCRouter({
 							schoolSessionId: sessionId,
 							sessionTermId: termId,
 						},
+						orderBy: { id: "asc" },
 						take: 1,
 						select: {
 							id: true,
@@ -632,10 +642,41 @@ export const staffRouter = createTRPCRouter({
 				users.map((user) => [user.email.trim().toLowerCase(), user]),
 			);
 
-			const items = await Promise.all(staff.map(async (item) => {
+			const staffRole = (email: string | null) =>
+				normalizeRole(userByEmail.get(email?.trim().toLowerCase() ?? "")?.role);
+			const profileIds = staff.flatMap((item) =>
+				roleSupportsAssignments(staffRole(item.email)) && item.termProfiles[0]
+					? [item.termProfiles[0].id]
+					: [],
+			);
+			const accessByProfile = await resolveStaffTermProfileAccess(
+				ctx.db, schoolId, sessionId && termId ? profileIds : [],
+			);
+			const accessRows = [...accessByProfile.values()];
+			const classroomIds = [...new Set(accessRows.flatMap((row) => [...row.departmentIds]))];
+			const subjectIds = [...new Set(accessRows.flatMap((row) => [...row.offeringIds]))];
+			const [effectiveClassrooms, effectiveSubjects] = await Promise.all([
+				classroomIds.length ? ctx.db.classRoomDepartment.findMany({
+					where: { id: { in: classroomIds }, schoolProfileId: schoolId, deletedAt: null },
+					select: { id: true, departmentName: true, classRoom: { select: { name: true } } },
+					orderBy: classroomDepartmentListOrderBy,
+				}) : [],
+				subjectIds.length ? ctx.db.departmentSubject.findMany({
+					where: { id: { in: subjectIds }, sessionTermId: termId, deletedAt: null },
+					select: { id: true, subject: { select: { title: true } } },
+				}) : [],
+			]);
+			const classroomsById = new Map(effectiveClassrooms.map((row, index) => [
+				row.id, { index, label: classroomDisplayName({ className: row.classRoom?.name, departmentName: row.departmentName }) },
+			] as const));
+			const subjectsById = new Map(effectiveSubjects.map((row, index) => [
+				row.id, { index, label: row.subject.title },
+			] as const));
+
+			const items = staff.map((item) => {
 				const normalizedEmail = item.email?.trim().toLowerCase();
 				const user = normalizedEmail ? userByEmail.get(normalizedEmail) : null;
-				const role = normalizeRole(user?.role);
+				const role = staffRole(item.email);
 				const onboardingStatus = resolveOnboardingStatus({
 					inviteStatus: item.inviteStatus,
 					inviteSentAt: item.inviteSentAt,
@@ -671,72 +712,10 @@ export const staffRouter = createTRPCRouter({
 					sessionId &&
 					termId
 				) {
-					const access = await resolveStaffAcademicAccess({
-						db: ctx.db,
-						staffProfileId: item.id,
-						schoolProfileId: schoolId,
-						schoolSessionId: sessionId,
-						sessionTermId: termId,
-					});
-					const [effectiveClassrooms, effectiveSubjects] = await Promise.all([
-						access.classRoomDepartmentIds.length
-							? ctx.db.classRoomDepartment.findMany({
-									where: {
-										id: {
-											in: access.classRoomDepartmentIds,
-										},
-										deletedAt: null,
-										schoolProfileId: schoolId,
-									},
-									select: {
-										departmentName: true,
-										classRoom: {
-											select: {
-												name: true,
-											},
-										},
-									},
-									orderBy: classroomDepartmentListOrderBy,
-								})
-							: Promise.resolve([]),
-						access.departmentSubjectIds.length
-							? ctx.db.departmentSubject.findMany({
-									where: {
-										id: {
-											in: access.departmentSubjectIds,
-										},
-										deletedAt: null,
-										sessionTermId: termId,
-									},
-									select: {
-										subject: {
-											select: {
-												title: true,
-											},
-										},
-									},
-								})
-							: Promise.resolve([]),
-					]);
-
-					classroomLabels = effectiveClassrooms
-						.map((classroom) =>
-							classroomDisplayName({
-								className: classroom.classRoom?.name,
-								departmentName: classroom.departmentName,
-							}),
-						)
-						.filter(Boolean);
-					subjectLabels = Array.from(
-						new Set(
-							effectiveSubjects
-								.map((subject) => subject.subject?.title)
-								.filter(Boolean),
-						),
-					) as string[];
-					hasClassroomWideSubjectAccess =
-						hasClassroomWideSubjectAccess ||
-						access.departmentSubjectIds.length > item.subjects.length;
+					const access = accessByProfile.get(termProfile.id);
+					classroomLabels = orderedAccessLabels(access?.departmentIds, classroomsById);
+					subjectLabels = [...new Set(orderedAccessLabels(access?.offeringIds, subjectsById))];
+					hasClassroomWideSubjectAccess ||= (access?.offeringIds.size ?? 0) > item.subjects.length;
 				}
 
 				return {
@@ -760,7 +739,7 @@ export const staffRouter = createTRPCRouter({
 						(onboardingStatus === "PENDING" || onboardingStatus === "FAILED"),
 					canManageAssignments: roleSupportsAssignments(role),
 				};
-			}));
+			});
 
 			const filteredItems =
 				input?.status && input.status !== "all"
