@@ -296,13 +296,9 @@ type ClassResults = Awaited<ReturnType<typeof loadClassResults>>;
 export async function loadClassResults(
 	ctx: TRPCContext,
 	actor: AssistantActor,
-	input: {
-		classroom: string;
-		subject?: string;
-		term: ResultsSummaryQuery["term"];
-		termName?: string;
-		count?: number;
-	},
+	// Derived from the contract so builds without strictNullChecks agree.
+	input: Pick<ResultsSummaryQuery, "classroom" | "term" | "termName"> &
+		Partial<Pick<ResultsSummaryQuery, "subject" | "count">>,
 ) {
 	const scope = actor.teacherScope;
 	const request = [input.subject, input.classroom].filter(Boolean).join(" · ");
