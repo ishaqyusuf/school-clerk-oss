@@ -460,10 +460,25 @@ const escapeHtml = (value: string) =>
 			})[char] ?? char,
 	);
 
+/** The settings card name (Workshop direction 02). */
+export function summaryTitle(
+	content: Pick<SummaryContent, "kind" | "sections">,
+) {
+	const money = content.sections.collections || content.sections.owing;
+	if (content.kind === "weekly_collections")
+		return money ? "This week" : "This week's admissions";
+	return money ? "Daily collections" : "Daily admissions";
+}
+
+const clockLabel = (time: string) => {
+	const minutes = parseDeliveryTime(time);
+	return `${Math.floor(minutes / 60) % 12 || 12}:${pad(minutes % 60)} ${minutes < 720 ? "am" : "pm"}`;
+};
+
 /** Email: headline, stat tiles, by-fee bars, admissions, top unpaid. */
 export function renderSummaryEmail(
 	content: SummaryContent,
-	options: { dashboardOrigin: string },
+	options: { dashboardOrigin: string; deliveryTime?: string },
 ) {
 	const notification = renderSummaryNotification(content);
 	const e = escapeHtml;
@@ -541,7 +556,7 @@ export function renderSummaryEmail(
 							),
 						)
 						.join(""),
-				)}<div style="${font}font-size:13px;color:#0f172a;margin-top:10px;">${e(formatNaira(owing.totalOutstanding))} outstanding across ${plural(owing.studentCount, "student")} · ${e(owing.term)}</div><div style="margin-top:12px;"><a href="${e(options.dashboardOrigin + owing.href)}" style="${font}display:inline-block;font-size:13px;font-weight:600;color:#ffffff;background:#0f172a;border-radius:8px;padding:8px 14px;text-decoration:none;">See who owes</a></div>`,
+				)}<div style="${font}font-size:13px;color:#0f172a;margin-top:10px;">${e(formatNaira(owing.totalOutstanding))} outstanding across ${plural(owing.studentCount, "student")} · <bdi>${e(owing.term)}</bdi></div><div style="margin-top:12px;"><a href="${e(options.dashboardOrigin + owing.href)}" style="${font}display:inline-block;font-size:13px;font-weight:600;color:#ffffff;background:#0f172a;border-radius:8px;padding:8px 14px;text-decoration:none;">See who owes</a></div>`,
 			),
 		);
 	for (const note of content.notes)
@@ -552,7 +567,7 @@ export function renderSummaryEmail(
 	const html = `<!doctype html><html><body style="margin:0;background:#f8fafc;padding:24px 0;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center"><table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background:#ffffff;border:1px solid #e2e8f0;border-radius:14px;">
 <tr><td style="padding:24px 24px 0;"><div style="${font}font-size:12px;${muted}">${e(content.schoolName)} · ${e(content.periodLabel)}</div><div style="${font}font-size:22px;font-weight:700;color:#0f172a;margin-top:6px;">${e(notification.title)}</div>${notification.body ? `<div style="${font}font-size:13px;${muted}margin-top:4px;">${e(notification.body)}</div>` : ""}</td></tr>
 ${blocks.join("\n")}
-<tr><td style="padding:24px;${font}font-size:12px;${muted}">Sent by the School Assistant at your request. <a href="${e(`${options.dashboardOrigin}/assistant?summaries=1`)}" style="color:#64748b;">Change or stop this summary</a>.</td></tr>
+<tr><td style="padding:24px;${font}font-size:12px;${muted}">You get this because you turned on ${e(summaryTitle(content))}${options.deliveryTime ? ` (${e(clockLabel(options.deliveryTime))} WAT)` : ""} in the Assistant → Summaries. <a href="${e(`${options.dashboardOrigin}/assistant?summaries=1`)}" style="color:#64748b;">Manage summaries</a><br>School Clerk · ${e(content.schoolName)}</td></tr>
 </table></td></tr></table></body></html>`;
 	return {
 		subject: `${content.schoolName}: ${notification.title}`,
@@ -761,6 +776,7 @@ export async function deliverSummary(
 			else {
 				const email = renderSummaryEmail(content, {
 					dashboardOrigin: dashboardOriginFor(access.school.subDomain),
+					deliveryTime: options.preview ? undefined : subscription.deliveryTime,
 				});
 				emailStatus = await (options.sendEmail ?? sendSummaryEmail)({
 					to: access.user.email,
