@@ -2973,11 +2973,16 @@ export async function createFinanceSalaryRun(
 	};
 }
 
-export async function recordFinancePurchase(
-	ctx: TRPCContext,
-	input: FinancePurchaseInput,
-) {
-	requireFinanceWriteAccess(ctx);
+type PurchasePlan = {
+	schoolProfileId: string;
+	termId: string | null;
+	sessionId: string | null;
+	quantity: number;
+	totalCost: number;
+	amountPaid: number;
+};
+
+function planFinancePurchase(ctx: TRPCContext, input: FinancePurchaseInput): PurchasePlan {
 	const schoolProfileId = requireSchoolId(ctx);
 	const termId = input.termId ?? ctx.profile.termId ?? null;
 	const sessionId =
@@ -2992,91 +2997,110 @@ export async function recordFinancePurchase(
 			message: "Paid amount cannot exceed purchase cost.",
 		});
 	}
+	return { schoolProfileId, termId, sessionId, quantity, totalCost, amountPaid };
+}
+
+async function createFinancePurchaseRecords(
+	ctx: TRPCContext,
+	tx: FinanceTransaction,
+	input: FinancePurchaseInput,
+	{ schoolProfileId, termId, sessionId, quantity, totalCost, amountPaid }: PurchasePlan,
+) {
+	const stream = await getOrCreateStream(tx, {
+		schoolProfileId,
+		streamId: input.streamId,
+		streamName: input.streamName ?? "Purchases",
+		type:
+			input.kind === "LABOR" || input.kind === "SERVICE"
+				? "SERVICE"
+				: "OTHER",
+		accountType: "DEBIT",
+	});
+	// A payment on a CREDIT (money-in) account posts as money in, so spending
+	// must come from an expense account; fund it from income with a transfer.
+	if (stream.accountType !== "DEBIT") {
+		throw new TRPCError({
+			code: "BAD_REQUEST",
+			message: `${stream.name} is a money-in account. Pick an expense account to pay from, or move money into one first.`,
+		});
+	}
+	const payee = await getOrCreateFinancePayee(tx, {
+		schoolProfileId,
+		payeeId: input.payeeId,
+		name: input.payeeName,
+		type:
+			input.payeeType ??
+			(input.kind === "LABOR" ? "CASUAL_WORKER" : "VENDOR"),
+		createdById: ctx.currentUser?.id,
+	});
+	const charge = await tx.financeCharge.create({
+		data: {
+			schoolProfileId,
+			streamId: stream.id,
+			payerType: "SCHOOL",
+			payeeId: payee?.id,
+			schoolSessionId: sessionId,
+			sessionTermId: termId,
+			title: input.title,
+			description: input.description,
+			amount: toMoney(totalCost),
+			amountPaid: toMoney(0),
+			status: amountPaid > 0 ? "PARTIALLY_PAID" : "PENDING",
+			collectionStatus: "NOT_REQUIRED",
+			assignmentSource: "MANUAL",
+			createdById: ctx.currentUser?.id,
+		},
+	});
+	const status =
+		amountPaid <= 0
+			? "UNPAID"
+			: amountPaid >= totalCost
+				? "PAID"
+				: "PARTIALLY_PAID";
+	const purchase = await tx.financePurchase.create({
+		data: {
+			schoolProfileId,
+			streamId: stream.id,
+			payeeId: payee?.id,
+			chargeId: charge.id,
+			kind: input.kind,
+			purpose: input.purpose ?? "SCHOOL_USE",
+			status,
+			title: input.title,
+			description: input.description,
+			quantity: toMoney(quantity),
+			unitCost: toMoney(input.unitCost ?? 0),
+			totalCost: toMoney(totalCost),
+			amountPaid: toMoney(0),
+			receiptNumber: input.receiptNumber,
+			reference: input.reference,
+			note: input.note,
+			schoolSessionId: sessionId,
+			sessionTermId: termId,
+			occurredAt: input.paymentDate ?? new Date(),
+			createdById: ctx.currentUser?.id,
+		},
+	});
+
+	return { purchase, charge, stream, payee };
+}
+
+export async function recordFinancePurchase(
+	ctx: TRPCContext,
+	input: FinancePurchaseInput,
+) {
+	requireFinanceWriteAccess(ctx);
+	const plan = planFinancePurchase(ctx, input);
+	const { schoolProfileId, termId, sessionId, totalCost, amountPaid } = plan;
 
 	await assertTermLedgerWritable(ctx.db as any, {
 		schoolProfileId,
 		termId,
 	});
 
-	const created = await ctx.db.$transaction(async (tx) => {
-		const stream = await getOrCreateStream(tx, {
-			schoolProfileId,
-			streamId: input.streamId,
-			streamName: input.streamName ?? "Purchases",
-			type:
-				input.kind === "LABOR" || input.kind === "SERVICE"
-					? "SERVICE"
-					: "OTHER",
-			accountType: "DEBIT",
-		});
-		// A payment on a CREDIT (money-in) account posts as money in, so spending
-		// must come from an expense account; fund it from income with a transfer.
-		if (stream.accountType !== "DEBIT") {
-			throw new TRPCError({
-				code: "BAD_REQUEST",
-				message: `${stream.name} is a money-in account. Pick an expense account to pay from, or move money into one first.`,
-			});
-		}
-		const payee = await getOrCreateFinancePayee(tx, {
-			schoolProfileId,
-			payeeId: input.payeeId,
-			name: input.payeeName,
-			type:
-				input.payeeType ??
-				(input.kind === "LABOR" ? "CASUAL_WORKER" : "VENDOR"),
-			createdById: ctx.currentUser?.id,
-		});
-		const charge = await tx.financeCharge.create({
-			data: {
-				schoolProfileId,
-				streamId: stream.id,
-				payerType: "SCHOOL",
-				payeeId: payee?.id,
-				schoolSessionId: sessionId,
-				sessionTermId: termId,
-				title: input.title,
-				description: input.description,
-				amount: toMoney(totalCost),
-				amountPaid: toMoney(0),
-				status: amountPaid > 0 ? "PARTIALLY_PAID" : "PENDING",
-				collectionStatus: "NOT_REQUIRED",
-				assignmentSource: "MANUAL",
-				createdById: ctx.currentUser?.id,
-			},
-		});
-		const status =
-			amountPaid <= 0
-				? "UNPAID"
-				: amountPaid >= totalCost
-					? "PAID"
-					: "PARTIALLY_PAID";
-		const purchase = await tx.financePurchase.create({
-			data: {
-				schoolProfileId,
-				streamId: stream.id,
-				payeeId: payee?.id,
-				chargeId: charge.id,
-				kind: input.kind,
-				purpose: input.purpose ?? "SCHOOL_USE",
-				status,
-				title: input.title,
-				description: input.description,
-				quantity: toMoney(quantity),
-				unitCost: toMoney(input.unitCost ?? 0),
-				totalCost: toMoney(totalCost),
-				amountPaid: toMoney(0),
-				receiptNumber: input.receiptNumber,
-				reference: input.reference,
-				note: input.note,
-				schoolSessionId: sessionId,
-				sessionTermId: termId,
-				occurredAt: input.paymentDate ?? new Date(),
-				createdById: ctx.currentUser?.id,
-			},
-		});
-
-		return { purchase, charge, stream, payee };
-	});
+	const created = await ctx.db.$transaction((tx) =>
+		createFinancePurchaseRecords(ctx, tx, input, plan),
+	);
 
 	let paymentResult: Awaited<ReturnType<typeof recordFinancePayment>> | null =
 		null;
@@ -3116,6 +3140,57 @@ export async function recordFinancePurchase(
 				: amountPaid >= totalCost
 					? "PAID"
 					: "PARTIALLY_PAID",
+		totalCost,
+		amountPaid,
+	};
+}
+
+
+/**
+ * Purchase or service spending posted in the caller's transaction (charge,
+ * purchase record, payment and ledger entry together). Assistant expense
+ * approvals use this so the proposal receipt commits with the ledger.
+ */
+export async function recordFinancePurchaseInTransaction(
+	ctx: TRPCContext,
+	tx: FinanceTransaction,
+	input: FinancePurchaseInput,
+) {
+	requireFinanceWriteAccess(ctx);
+	const plan = planFinancePurchase(ctx, input);
+	const { schoolProfileId, termId, sessionId, totalCost, amountPaid } = plan;
+	await assertTermLedgerWritable(tx, { schoolProfileId, termId });
+	const created = await createFinancePurchaseRecords(ctx, tx, input, plan);
+	const payment =
+		amountPaid > 0
+			? await recordFinancePaymentInTransaction(ctx, tx, {
+					chargeId: created.charge.id,
+					amount: amountPaid,
+					paymentDate: input.paymentDate ?? undefined,
+					method: input.method ?? undefined,
+					reference: input.reference ?? undefined,
+					note: input.note ?? input.description ?? undefined,
+					receivedById: ctx.currentUser?.id,
+					collectedTermId: termId,
+					collectedSessionId: sessionId,
+				})
+			: null;
+	const status =
+		amountPaid <= 0 ? "UNPAID" : amountPaid >= totalCost ? "PAID" : "PARTIALLY_PAID";
+	if (payment)
+		await tx.financePurchase.update({
+			where: { id: created.purchase.id },
+			data: { paymentId: payment.paymentId, amountPaid: toMoney(amountPaid), status },
+		});
+	return {
+		success: true,
+		purchaseId: created.purchase.id,
+		chargeId: created.charge.id,
+		paymentId: payment?.paymentId ?? null,
+		streamId: created.stream.id,
+		streamName: created.stream.name,
+		payeeId: created.payee?.id ?? null,
+		status,
 		totalCost,
 		amountPaid,
 	};

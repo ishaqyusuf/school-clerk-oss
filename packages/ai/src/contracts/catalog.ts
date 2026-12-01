@@ -7,6 +7,7 @@ export const assistantToolCatalog = {
 	prepareStudentCorrection: { title: "Correct student name", version: 1, href: "/students/list" },
 	readSchoolCollections: { title: "School collections", version: 1, href: "/finance/student-payments" },
 	preparePaymentCorrection: { title: "Correct recorded payment", version: 1, href: "/finance/student-payments" },
+	prepareSchoolExpense: { title: "Record school expense", version: 1, href: "/finance/purchases" },
 	readOutstandingFees: { title: "Who owes", version: 1, href: "/finance/student-payments/owing" },
 	prepareGuardianMessages: { title: "Message guardians", version: 1, href: "/finance/student-payments/owing" },
 	searchStudents: { title: "Students", version: 1, href: "/students/list" },

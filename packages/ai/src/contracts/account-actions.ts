@@ -174,6 +174,32 @@ export const paymentCorrectionCandidate = z.object({
 	maxAmount: z.number().nullable().optional(),
 });
 
+export const expenseCategory = z.enum(["purchase", "service"]);
+
+/** Model input for general school spending that is not salary. */
+export const expenseDraft = z
+	.object({
+		purpose: name,
+		payee: name.optional(),
+		amount: assistantMoney.optional(),
+		category: expenseCategory.optional(),
+		account: name.optional(),
+		receiptAttachmentId: id.optional(),
+		...paymentDetails,
+	})
+	.strict();
+
+/** Printed facts read from the attached receipt; evidence for review only. */
+export const expenseReceipt = z.object({
+	attachmentId: id,
+	fileName: z.string().max(255).nullable().optional(),
+	available: z.boolean(),
+	amount: z.number().nullable().optional(),
+	date: date.nullable().optional(),
+	reference: z.string().max(120).nullable().optional(),
+	reason: z.string().max(200).nullable().optional(),
+});
+
 const candidate = z.object({
 	id,
 	name,
@@ -223,6 +249,12 @@ export const accountActionCard = z.discriminatedUnion("action", [
 	paymentCorrectionDraft.extend({
 		action: z.literal("payment_correction"),
 		matches: z.array(paymentCorrectionCandidate).max(8),
+	}),	expenseDraft.extend({
+		action: z.literal("school_expense"),
+		accountId: id.optional(),
+		term: z.string().max(200).nullable().optional(),
+		ledgerClosed: z.boolean().optional(),
+		receipt: expenseReceipt.optional(),
 	}),
 ]);
 
@@ -287,6 +319,13 @@ export type AssistantAccountAction =
 	| (z.output<typeof paymentCorrectionDraft> & {
 			action: "payment_correction";
 			matches: z.output<typeof paymentCorrectionCandidate>[];
+	  })
+	| (z.output<typeof expenseDraft> & {
+			action: "school_expense";
+			accountId?: string;
+			term?: string | null;
+			ledgerClosed?: boolean;
+			receipt?: z.output<typeof expenseReceipt>;
 	  });
 
 export function parseAccountActionCard(
@@ -310,6 +349,19 @@ export const paymentCorrectionSubmission = z
 		amount: assistantMoney.optional(),
 		date: date.optional(),
 		reason: z.string().trim().max(200).optional(),
+	})
+	.strict();
+
+export const schoolExpenseSubmission = z
+	.object({
+		action: z.literal("school_expense"),
+		purpose: name,
+		payee: name.optional(),
+		amount: assistantMoney,
+		category: expenseCategory,
+		streamId: id,
+		...submittedPayment,
+		date,
 	})
 	.strict();
 
@@ -349,6 +401,7 @@ export const accountActionSubmission = z.discriminatedUnion("action", [
 		})
 		.strict(),
 	paymentCorrectionSubmission,
+	schoolExpenseSubmission,
 ]);
 
 export const moneyDraftToolNames = {
@@ -356,4 +409,5 @@ export const moneyDraftToolNames = {
 	staff_payment: "prepareStaffSalary",
 	transfer: "prepareAccountTransfer",
 	payment_correction: "preparePaymentCorrection",
+	school_expense: "prepareSchoolExpense",
 } as const;

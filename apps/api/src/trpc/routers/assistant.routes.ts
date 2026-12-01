@@ -45,7 +45,7 @@ export const assistantRouter = createTRPCRouter({
 			createStaffForSalaryDraft(ctx, input.draftId),
 		),
 	accountOptions: authenticatedProcedure
-		.input(z.object({ action: z.enum(["staff_payment", "transfer"]) }))
+		.input(z.object({ action: z.enum(["staff_payment", "transfer", "school_expense"]) }))
 		.query(({ ctx, input }) => accountOptions(ctx, input.action)),
 	runStatus: authenticatedProcedure
 		.input(z.object({ runId: id, conversationId: id }))

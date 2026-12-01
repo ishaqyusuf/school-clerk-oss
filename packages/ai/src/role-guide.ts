@@ -70,6 +70,11 @@ const preparePrompts: AssistantStarterPrompt[] = [
 		prompt: "Pay salary to ",
 	},
 	{
+		capability: "finance.write",
+		label: "Record school spending",
+		prompt: "Record an expense: ",
+	},
+	{
 		capability: "students.enrollment",
 		label: "Register a new student",
 		prompt: "Register a new student named ",

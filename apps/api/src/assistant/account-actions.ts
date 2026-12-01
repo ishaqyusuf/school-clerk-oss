@@ -24,6 +24,10 @@ import {
 	applyPaymentCorrectionInTransaction,
 	type PaymentCorrectionResult,
 } from "./payment-corrections";
+import {
+	applySchoolExpenseInTransaction,
+	type SchoolExpenseResult,
+} from "./school-expenses";
 
 export const accountActionDecision = z
 	.object({
@@ -78,7 +82,7 @@ export async function salaryOptions(
 
 export async function accountOptions(
 	ctx: TRPCContext,
-	action: "staff_payment" | "transfer",
+	action: "staff_payment" | "transfer" | "school_expense",
 ) {
 	const actor = await resolveAssistantActor(ctx);
 	if (!actor.availableTools.includes(moneyDraftToolNames[action]))
@@ -88,7 +92,7 @@ export async function accountOptions(
 		where: {
 			schoolProfileId: actor.schoolId,
 			deletedAt: null,
-			...(action === "staff_payment" ? { accountType: "DEBIT" as const } : {}),
+			...(action !== "transfer" ? { accountType: "DEBIT" as const } : {}),
 		},
 		select: { id: true, name: true },
 		orderBy: [{ name: "asc" }, { id: "asc" }],
@@ -254,7 +258,8 @@ export async function completeAccountAction(
 				salaryChargeId?: string;
 				salaryStatus?: "paid" | "unpaid";
 				transferId?: string;
-			} & Partial<PaymentCorrectionResult>;
+			} & Partial<PaymentCorrectionResult> &
+				Partial<Omit<SchoolExpenseResult, "message" | "amount">>;
 			if (selection.action === "transfer") {
 				if (card.action !== selection.action)
 					throw new TRPCError({ code: "BAD_REQUEST" });
@@ -269,6 +274,20 @@ export async function completeAccountAction(
 					amount: selection.amount,
 					transferId: transfer.transferId,
 				};
+			} else if (selection.action === "school_expense") {
+				if (card.action !== selection.action)
+					throw new TRPCError({ code: "BAD_REQUEST" });
+				result = await applySchoolExpenseInTransaction(
+					ctx,
+					tx,
+					{
+						schoolId: actor.schoolId,
+						termId: fresh.termId,
+						sessionId: fresh.sessionId,
+					},
+					card,
+					selection,
+				);
 			} else if (selection.action === "payment_correction") {
 				result = await applyPaymentCorrectionInTransaction(
 					ctx,

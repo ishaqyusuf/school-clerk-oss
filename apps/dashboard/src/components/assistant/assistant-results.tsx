@@ -204,7 +204,9 @@ export function AssistantResult({
 					? [...new Set(card.students.map(({ name }) => name))]
 					: card.action === "transfer"
 						? [card.note].filter(Boolean)
-						: [card.name];
+						: card.action === "school_expense"
+							? [card.purpose]
+							: [card.name];
 			const amount =
 				card.action === "student_payment"
 					? (card.transferTotal ??
@@ -213,7 +215,7 @@ export function AssistantResult({
 						? card.fees.reduce((total, line) => total + line.amount, 0)
 						: card.action === "payment_correction"
 							? (card.newAmount ?? card.amount ?? 0)
-							: card.amount;
+							: (card.amount ?? 0);
 			const recordedAmount = draft?.result;
 			const displayAmount =
 				recordedAmount &&

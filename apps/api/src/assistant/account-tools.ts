@@ -4,6 +4,7 @@ import {
 	collectionsQuery,
 	outstandingFeesQuery,
 	correctionDraft,
+	expenseDraft,
 	moneyDraftToolNames,
 	paymentCorrectionDraft,
 	registrationDraft,
@@ -25,6 +26,10 @@ import type { TRPCContext } from "../trpc/init";
 import type { AssistantActor } from "./actor";
 import { findCorrectablePayments } from "./payment-corrections";
 import { readPaymentEvidence } from "./payment-evidence";
+import {
+	expenseReceiptFromEvidence,
+	prepareSchoolExpenseCard,
+} from "./school-expenses";
 import { readOutstandingFees } from "./outstanding-fees";
 
 const matchLimit = 8;
@@ -696,6 +701,64 @@ export function buildAccountTools(
 						matches: await findCorrectablePayments(ctx, actor, input),
 					},
 					"preparePaymentCorrection",
+				);
+			},
+		}),
+		prepareSchoolExpense: tool({
+			description:
+				"Prepare a review for general school spending that is not salary, such as chalk, repairs, fuel or a plumber. Pass purpose (what it was for), payee when named, amount, date as YYYY-MM-DD (resolve words like today or Monday against the current date), category purchase for things bought or service for work done, and the account only when the user names one. When the user shares a receipt, pass its receiptAttachmentId; its printed amount, date and reference fill only what the user did not state. Use prepareStaffSalary for staff pay. This only prepares a draft.",
+			inputSchema: expenseDraft,
+			execute: async (raw, { abortSignal }) => {
+				await assertAccess("prepareSchoolExpense");
+				const input = expenseDraft.parse(raw);
+				const attachmentId =
+					input.receiptAttachmentId &&
+					attachmentIds.includes(input.receiptAttachmentId)
+						? input.receiptAttachmentId
+						: undefined;
+				let receipt: ReturnType<typeof expenseReceiptFromEvidence> | undefined;
+				if (attachmentId) {
+					let pending = receipts.get(attachmentId);
+					if (!pending && receipts.size < 2) {
+						pending = readPaymentEvidence(
+							ctx,
+							actor,
+							conversationId,
+							attachmentId,
+							abortSignal,
+						);
+						receipts.set(attachmentId, pending);
+					}
+					const [evidence, file] = await Promise.all([
+						pending,
+						ctx.db.assistantAttachment.findFirst({
+							where: {
+								id: attachmentId,
+								conversationId,
+								schoolProfileId: actor.schoolId,
+								userId: actor.userId,
+								deletedAt: null,
+							},
+							select: { name: true },
+						}),
+					]);
+					receipt = expenseReceiptFromEvidence(
+						attachmentId,
+						file?.name ?? null,
+						evidence ?? {
+							available: false,
+							reason: "Only two receipts can be read per turn.",
+						},
+					);
+				}
+				return draft(
+					await prepareSchoolExpenseCard(
+						ctx,
+						actor,
+						{ ...input, receiptAttachmentId: attachmentId },
+						receipt,
+					),
+					"prepareSchoolExpense",
 				);
 			},
 		}),

@@ -19,6 +19,7 @@ const toolPolicies = {
   prepareStudentCorrection: { capability: "students.enrollment", modules: ["STUDENT_MANAGEMENT"] },
   readSchoolCollections: { capability: "finance.read", modules: ["BILLING_FINANCE"] },
   preparePaymentCorrection: { capability: "finance.write", modules: ["BILLING_FINANCE"] },
+  prepareSchoolExpense: { capability: "finance.write", modules: ["BILLING_FINANCE"], roles: ["Admin", "Accountant"] },
   readOutstandingFees: { capability: "finance.read", modules: ["STUDENT_MANAGEMENT", "BILLING_FINANCE"] },
   prepareGuardianMessages: { capability: "finance.write", modules: ["STUDENT_MANAGEMENT", "BILLING_FINANCE"] },
   searchStudents: { capability: "students.read", modules: ["STUDENT_MANAGEMENT", "ACADEMIC_PROGRAMS"],
