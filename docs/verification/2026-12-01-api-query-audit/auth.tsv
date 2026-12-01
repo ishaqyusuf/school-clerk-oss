@@ -1,0 +1,32 @@
+path below /api/auth	method	implementation	adapter operations and shared helpers
+/sign-in/social	POST	better-auth/dist/api/routes/sign-in.mjs#signInSocial	generateState, handleOAuthUserInfo
+/callback/:id	GET,POST	better-auth/dist/api/routes/callback.mjs#callbackOAuth	createAccount, findAccount, handleOAuthUserInfo, parseState, updateAccount
+/get-session	GET,POST	better-auth/dist/api/routes/session.mjs#getSession	deleteSession, findSession, updateSession
+/sign-out	POST	better-auth/dist/api/routes/sign-out.mjs#signOut	deleteSession
+/sign-up/email	POST	better-auth/dist/api/routes/sign-up.mjs#signUpEmail	createSession, createUser, findUserByEmail, linkAccount
+/sign-in/email	POST	better-auth/dist/api/routes/sign-in.mjs#signInEmail	createSession, findUserByEmail
+/reset-password	POST	better-auth/dist/api/routes/password.mjs#resetPassword	createAccount, deleteSessions, deleteVerificationByIdentifier, findAccounts, findUserById, findVerificationValue, updatePassword
+/verify-password	POST	better-auth/dist/api/routes/password.mjs#verifyPassword	sensitiveSessionMiddleware
+/verify-email	GET	better-auth/dist/api/routes/email-verification.mjs#verifyEmail	createSession, findUserByEmail, getSessionFromCtx, updateUserByEmail
+/send-verification-email	POST	better-auth/dist/api/routes/email-verification.mjs#sendVerificationEmail	findUserByEmail, getSessionFromCtx
+/change-email	POST	better-auth/dist/api/routes/update-user.mjs#changeEmail	findUserByEmail, sensitiveSessionMiddleware, updateUserByEmail
+/change-password	POST	better-auth/dist/api/routes/update-user.mjs#changePassword	createSession, deleteSessions, findAccounts, sensitiveSessionMiddleware, updateAccount
+/update-session	POST	better-auth/dist/api/routes/update-session.mjs#updateSession	sessionMiddleware, updateSession
+/update-user	POST	better-auth/dist/api/routes/update-user.mjs#updateUser	sessionMiddleware, updateUser
+/delete-user	POST	better-auth/dist/api/routes/update-user.mjs#deleteUser	createVerificationValue, deleteSessions, deleteUser, findAccounts, sensitiveSessionMiddleware
+/request-password-reset	POST	better-auth/dist/api/routes/password.mjs#requestPasswordReset	createVerificationValue, findUserByEmail, findVerificationValue
+/reset-password/:token	GET	better-auth/dist/api/routes/password.mjs#requestPasswordResetCallback	findVerificationValue
+/list-sessions	GET	better-auth/dist/api/routes/session.mjs#listSessions	listSessions, sessionMiddleware
+/revoke-session	POST	better-auth/dist/api/routes/session.mjs#revokeSession	deleteSession, findSession, sensitiveSessionMiddleware
+/revoke-sessions	POST	better-auth/dist/api/routes/session.mjs#revokeSessions	deleteSessions, sensitiveSessionMiddleware
+/revoke-other-sessions	POST	better-auth/dist/api/routes/session.mjs#revokeOtherSessions	deleteSession, listSessions, sensitiveSessionMiddleware
+/link-social	POST	better-auth/dist/api/routes/account.mjs#linkSocialAccount	createAccount, findAccounts, generateState, sessionMiddleware, updateUser
+/list-accounts	GET	better-auth/dist/api/routes/account.mjs#listUserAccounts	findAccounts, sessionMiddleware
+/delete-user/callback	GET	better-auth/dist/api/routes/update-user.mjs#deleteUserCallback	deleteAccounts, deleteSessions, deleteUser, deleteVerificationByIdentifier, findVerificationValue, getSessionFromCtx
+/unlink-account	POST	better-auth/dist/api/routes/account.mjs#unlinkAccount	deleteAccount, findAccounts, freshSessionMiddleware
+/refresh-token	POST	better-auth/dist/api/routes/account.mjs#refreshToken	findAccounts, getSessionFromCtx, updateAccount
+/get-access-token	POST	better-auth/dist/api/routes/account.mjs#getAccessToken	findAccounts, getSessionFromCtx, updateAccount
+/account-info	GET	better-auth/dist/api/routes/account.mjs#accountInfo	findAccount, sessionMiddleware
+/school-clerk/dev-quick-login	POST	packages/auth/src/index.ts#devQuickLoginPlugin	createSession, getDevelopmentLoginUser
+/ok	GET	better-auth/dist/api/routes/ok.mjs#ok	See implementation and shared auth hooks
+/error	GET	better-auth/dist/api/routes/error.mjs#error	See implementation and shared auth hooks

@@ -38,6 +38,7 @@ model StudentAssessmentRecord {
   history                StudentAssessmentRecordHistory[]
 
   @@unique([studentId, studentTermFormId, classSubjectAssessmentId])
+  @@index([classSubjectAssessmentId])
 }
 
 model StudentAssessmentRecordHistory {

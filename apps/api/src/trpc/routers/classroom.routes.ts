@@ -3,6 +3,7 @@ import { TRPCError } from "@trpc/server";
 import {
   classroomListOrderBy,
   nestedClassroomDepartmentListOrderBy,
+  type DatabaseTransaction,
   type Prisma,
 } from "@school-clerk/db";
 import {
@@ -60,10 +61,7 @@ async function syncClassroomSubjects({
   departmentIds,
   subjectTitles,
 }: {
-  tx: {
-    departmentSubject: any;
-    subject: any;
-  };
+  tx: Pick<DatabaseTransaction, "departmentSubject" | "subject">;
   schoolId: string;
   sessionTermId?: string | null;
   departmentIds: string[];
@@ -86,80 +84,70 @@ async function syncClassroomSubjects({
     return;
   }
 
-  const subjects = await Promise.all(
-    titles.map((title) =>
-      tx.subject.upsert({
-        where: {
-          title_schoolProfileId: {
-            title,
-            schoolProfileId: schoolId,
-          },
-        },
-        create: {
-          title,
-          schoolProfileId: schoolId,
-        },
-        update: {
-          title,
-          schoolProfileId: schoolId,
-          deletedAt: null,
-        },
-        select: { id: true },
-      }),
-    ),
-  );
+  await tx.subject.createMany({
+    data: titles.map((title) => ({ title, schoolProfileId: schoolId })),
+    skipDuplicates: true,
+  });
+  const subjects = await tx.subject.updateManyAndReturn({
+    where: { schoolProfileId: schoolId, title: { in: titles } },
+    data: { deletedAt: null },
+    select: { id: true },
+  });
   const subjectIds = subjects.map((subject) => subject.id);
+  const scope = { classRoomDepartmentId: { in: departmentIds }, ...termWhere };
 
-  for (const departmentId of departmentIds) {
+  const existing = await tx.departmentSubject.findMany({
+    where: { ...scope, deletedAt: null, subjectId: { in: subjectIds } },
+    select: { id: true, classRoomDepartmentId: true, subjectId: true },
+    orderBy: { createdAt: "asc" },
+  });
+
+  // Retain the oldest live offering for each stream and subject. Archived
+  // offerings are historical rows and a later assignment gets a new ID.
+  const assigned = new Map(departmentIds.map((id) => [id, new Set<string>()]));
+  const primaryIds: string[] = [];
+  const duplicateIds: string[] = [];
+  for (const row of existing) {
+    const seen = row.classRoomDepartmentId && assigned.get(row.classRoomDepartmentId);
+    if (!seen) continue;
+    if (seen.has(row.subjectId)) {
+      duplicateIds.push(row.id);
+    } else {
+      seen.add(row.subjectId);
+      primaryIds.push(row.id);
+    }
+  }
+
+  if (primaryIds.length) {
     await tx.departmentSubject.updateMany({
-      where: {
-        classRoomDepartmentId: departmentId,
-        ...termWhere,
-        subjectId: { notIn: subjectIds },
-        deletedAt: null,
-      },
-      data: { deletedAt: new Date() },
+      where: { id: { in: primaryIds } },
+      data: { deletedAt: null },
     });
-
+  }
+  await tx.departmentSubject.updateMany({
+    where: {
+      ...scope,
+      deletedAt: null,
+      OR: [
+        { subjectId: { notIn: subjectIds } },
+        { id: { in: duplicateIds } },
+      ],
+    },
+    data: { deletedAt: new Date() },
+  });
+  const missing: Prisma.DepartmentSubjectCreateManyInput[] = [];
+  for (const [classRoomDepartmentId, seen] of assigned) {
     for (const subjectId of subjectIds) {
-      const existing = await tx.departmentSubject.findMany({
-        where: {
-          classRoomDepartmentId: departmentId,
-          ...termWhere,
-          subjectId,
-        },
-        select: { id: true },
-        orderBy: { createdAt: "asc" },
-      });
-
-      if (!existing.length) {
-        await tx.departmentSubject.create({
-          data: {
-            classRoomDepartmentId: departmentId,
-            sessionTermId: sessionTermId ?? null,
-            subjectId,
-          },
-        });
-        continue;
-      }
-
-      const primary = existing[0];
-      if (!primary) continue;
-
-      const duplicates = existing.slice(1);
-      await tx.departmentSubject.update({
-        where: { id: primary.id },
-        data: { deletedAt: null },
-      });
-
-      if (duplicates.length) {
-        await tx.departmentSubject.updateMany({
-          where: { id: { in: duplicates.map((duplicate) => duplicate.id) } },
-          data: { deletedAt: new Date() },
-        });
+      if (!seen.has(subjectId)) {
+        missing.push({ classRoomDepartmentId, subjectId, ...termWhere });
+        if (missing.length === 1000) {
+          await tx.departmentSubject.createMany({ data: missing });
+          missing.length = 0;
+        }
       }
     }
   }
+  if (missing.length) await tx.departmentSubject.createMany({ data: missing });
 }
 
 const classroomProcedure = moduleProcedure(["ACADEMIC_PROGRAMS"]);
