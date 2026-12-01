@@ -94,6 +94,15 @@ export const aiCapabilities = [
     toolNames: ["recordAssessmentScores"],
   },
   {
+    // Teachers see only their assigned classes and subjects for the active term.
+    key: "assessments.read",
+    label: "Results and report cards",
+    module: "academics",
+    roles: ["Admin", "Registrar", "Teacher"],
+    isMutation: false,
+    toolNames: ["readResultsSummary", "openReportCards"],
+  },
+  {
     key: "parents.read",
     label: "Guardian lookup",
     module: "parent-portal",

@@ -48,6 +48,8 @@ const toolPolicies = {
   getTeacherWorkspaceSummary: { capability: "staff.read", modules: ["STAFF_MANAGEMENT", "ASSESSMENT_AND_EXAMS", "ATTENDANCE"],
 	},
   prepareClassAttendance: { capability: "attendance.write", modules: ["ATTENDANCE"] },
+  readResultsSummary: { capability: "assessments.read", modules: ["RESULTS_AND_REPORTS"] },
+  openReportCards: { capability: "assessments.read", modules: ["RESULTS_AND_REPORTS"] },
   getStudentAttendanceHistory: { capability: "attendance.read", modules: ["ATTENDANCE"],
 	},
   recordAssessmentScores: { capability: "assessments.write", modules: ["ASSESSMENT_AND_EXAMS"],

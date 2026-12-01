@@ -65,3 +65,5 @@ export * from "./attendance-draft";
 export * from "./outstanding-fees";
 
 export * from "./guardian-messages";
+
+export * from "./results-summary";

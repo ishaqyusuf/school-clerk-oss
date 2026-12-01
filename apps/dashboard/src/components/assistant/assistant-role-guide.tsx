@@ -21,7 +21,7 @@ function roleList(roles: readonly string[]) {
 	return `${named.slice(0, -1).join(", ")} or ${named.at(-1)}`;
 }
 
-function fillComposer(prompt: string) {
+export function fillComposer(prompt: string) {
 	useQuickAssistantStore.getState().set({ draft: prompt });
 	requestAnimationFrame(() => {
 		const composer = document.querySelector<HTMLTextAreaElement>(

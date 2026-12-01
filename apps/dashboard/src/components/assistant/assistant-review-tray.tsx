@@ -5,6 +5,8 @@ import type {
 	AttendanceDraftCard,
 	GuardianMessagesCard,
 	OutstandingFeesResult,
+	ReportCardsResult,
+	ResultsSummaryResult,
 } from "@school-clerk/ai/contracts";
 import { Button } from "@school-clerk/ui/button";
 import { cn } from "@school-clerk/ui/cn";
@@ -14,6 +16,10 @@ import { AssistantAccountActionForm } from "./assistant-account-action";
 import { AssistantAttendanceReview } from "./assistant-attendance-review";
 import { AssistantGuardianMessagesReview } from "./assistant-guardian-messages";
 import { AssistantOwingList, type OwingStudent } from "./assistant-owing";
+import {
+	AssistantMissingList,
+	AssistantResultsList,
+} from "./assistant-results-summary";
 
 export type AssistantReview =
 	| {
@@ -24,6 +30,8 @@ export type AssistantReview =
 			expiresAt?: string;
 	  }
 	| { key: string; title: string; owing: OutstandingFeesResult }
+	| { key: string; title: string; results: ResultsSummaryResult }
+	| { key: string; title: string; reportCards: ReportCardsResult }
 	| {
 			key: string;
 			title: string;
@@ -110,6 +118,27 @@ export function AssistantReviewTray({
 			>
 				{reviews.map((review) => {
 					const { key, title } = review;
+					if ("reportCards" in review)
+						return (
+							<section key={key} hidden={key !== openKey} className="min-w-0">
+								<h3 className="mb-3 text-sm font-medium">{title}</h3>
+								<p className="mb-3 text-sm text-muted-foreground">
+									<bdi>{review.reportCards.classroom}</bdi> ·{" "}
+									<bdi>{review.reportCards.term}</bdi>
+								</p>
+								<AssistantMissingList
+									missing={review.reportCards.missing}
+									recordHref={review.reportCards.recordHref}
+								/>
+							</section>
+						);
+					if ("results" in review)
+						return (
+							<section key={key} hidden={key !== openKey} className="min-w-0">
+								<h3 className="mb-3 text-sm font-medium">{title}</h3>
+								<AssistantResultsList data={review.results} />
+							</section>
+						);
 					if ("owing" in review)
 						return (
 							<section key={key} hidden={key !== openKey} className="min-w-0">

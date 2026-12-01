@@ -47,6 +47,11 @@ const lookUpPrompts: AssistantStarterPrompt[] = [
 		prompt: "How much did we collect today?",
 	},
 	{
+		capability: "assessments.read",
+		label: "How did a class do?",
+		prompt: "How did this class do this term: ",
+	},
+	{
 		capability: "inventory.read",
 		label: "Low-stock items",
 		prompt: "Show low-stock items",

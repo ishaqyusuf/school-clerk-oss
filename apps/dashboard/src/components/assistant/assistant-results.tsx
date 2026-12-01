@@ -6,6 +6,11 @@ import { AssistantAccountActionForm } from "./assistant-account-action";
 import { AssistantAttendanceCard } from "./assistant-attendance-review";
 import { AssistantGuardianMessagesCard } from "./assistant-guardian-messages";
 import { AssistantOwingCard } from "./assistant-owing";
+import {
+	AssistantReportCardsCard,
+	AssistantResultsCard,
+	AssistantResultsScopeNotice,
+} from "./assistant-results-summary";
 import { AssistantRecords } from "./assistant-records";
 import type {
 	AssistantProposalStatus,
@@ -14,6 +19,9 @@ import type {
 import {
 	parseAccountActionCard,
 	parseOutstandingFees,
+	parseReportCards,
+	parseResultsScopeDenied,
+	parseResultsSummary,
 	parseAttendanceDraftCard,
 	parseGuardianMessagesCard,
 	assistantToolInfo,
@@ -105,6 +113,49 @@ export function AssistantResult({
 	const roleNotice =
 		result.toolId === "roleAccessNotice" ? parseRoleNotice(data) : null;
 	if (roleNotice) return <AssistantRoleNotice data={roleNotice} />;
+	const isResultsTool =
+		result.toolId === "readResultsSummary" || result.toolId === "openReportCards";
+	const resultsScope =
+		isResultsTool && result.status === "denied"
+			? parseResultsScopeDenied(data)
+			: null;
+	if (resultsScope) return <AssistantResultsScopeNotice data={resultsScope} />;
+	const resultsSummary =
+		result.status === "success" && result.toolId === "readResultsSummary"
+			? parseResultsSummary(data)
+			: null;
+	if (resultsSummary)
+		return (
+			<AssistantResultsCard
+				data={resultsSummary}
+				expanded={openReviewKey === reviewKey}
+				trayId={trayId}
+				onOpen={(trigger) =>
+					onOpenReview(
+						{ key: reviewKey, title: "Results", results: resultsSummary },
+						trigger,
+					)
+				}
+			/>
+		);
+	const reportCards =
+		result.status === "success" && result.toolId === "openReportCards"
+			? parseReportCards(data)
+			: null;
+	if (reportCards)
+		return (
+			<AssistantReportCardsCard
+				data={reportCards}
+				expanded={openReviewKey === reviewKey}
+				trayId={trayId}
+				onReviewMissing={(trigger) =>
+					onOpenReview(
+						{ key: reviewKey, title: "Missing scores", reportCards },
+						trigger,
+					)
+				}
+			/>
+		);
 	const owing =
 		result.status === "success" && result.toolId === "readOutstandingFees"
 			? parseOutstandingFees(data)

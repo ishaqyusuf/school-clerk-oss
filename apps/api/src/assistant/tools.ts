@@ -27,6 +27,7 @@ import { resolveAssistantActor, type AssistantActor } from "./actor";
 import { buildAccountTools } from "./account-tools";
 import { buildAttendanceTools } from "./attendance-draft";
 import { buildGuardianMessageTools } from "./guardian-messages";
+import { buildResultsTools } from "./results-summary";
 import { assertProposalInRoleScope } from "./role-scope";
 import { buildRoleTools } from "./role-tools";
 import { recordFinancePaymentInTransaction } from "../db/queries/finance";
@@ -575,7 +576,7 @@ export async function buildAssistantTools(
 	// Read-only note for requests outside the actor's role.
 	Object.assign(wrapped, buildRoleTools(actor));
 	return {
-		tools: { ...wrapped, ...buildAccountTools(ctx, actor, conversationId, runId, assertAccess, attachmentIds), ...buildAttendanceTools(ctx, actor, conversationId, runId, assertAccess), ...buildGuardianMessageTools(ctx, actor, conversationId, runId, assertAccess) },
+		tools: { ...wrapped, ...buildAccountTools(ctx, actor, conversationId, runId, assertAccess, attachmentIds), ...buildAttendanceTools(ctx, actor, conversationId, runId, assertAccess), ...buildGuardianMessageTools(ctx, actor, conversationId, runId, assertAccess), ...buildResultsTools(ctx, actor, assertAccess) },
 		rawTools: tools, assertAccess, context, deps,
 	};
 }
