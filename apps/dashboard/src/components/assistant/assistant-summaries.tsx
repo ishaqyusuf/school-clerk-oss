@@ -404,7 +404,7 @@ function SummaryCard({
 }
 
 /**
- * Per-user scheduled summaries (ADR-0110): a Summaries button on the
+ * Per-user scheduled summaries (ADR-0111): a Summaries button on the
  * Assistant page header, the settings sheet (`?summaries=1`) and the saved
  * summary a notification opens (`?summary=<kind>&period=<key>`).
  */

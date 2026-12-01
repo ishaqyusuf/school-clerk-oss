@@ -29,7 +29,7 @@ import {
 } from "./collections-report";
 import { owingPageHref, readOutstandingFees } from "./outstanding-fees";
 
-/** Scheduled Assistant summaries (ADR-0110). */
+/** Scheduled Assistant summaries (ADR-0111). */
 export const summaryKinds = [
 	"daily_collections",
 	"weekly_collections",

@@ -24,7 +24,7 @@ async function summaryActor(ctx: Parameters<typeof resolveAssistantActor>[0]) {
 	return { actor, sections };
 }
 
-/** Per-user scheduled summary settings (ADR-0110). */
+/** Per-user scheduled summary settings (ADR-0111). */
 export const assistantSummariesRouter = createTRPCRouter({
 	list: authenticatedProcedure.query(async ({ ctx }) => {
 		const { actor, sections } = await summaryActor(ctx);

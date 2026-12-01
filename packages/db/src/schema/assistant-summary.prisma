@@ -1,4 +1,4 @@
-/// A user's opt-in to a scheduled Assistant summary (ADR-0110).
+/// A user's opt-in to a scheduled Assistant summary (ADR-0111).
 /// `deliveryTime` is "HH:mm" in `timeZone`; one row per school, user and kind.
 model AssistantSummarySubscription {
     id String @id @default(uuid())

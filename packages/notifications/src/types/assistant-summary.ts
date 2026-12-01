@@ -5,7 +5,7 @@ import { channelHelpers } from "../channels";
 import { defineSchoolNotification } from "./shared";
 
 /**
- * A scheduled Assistant summary (ADR-0110). The summary job composes the
+ * A scheduled Assistant summary (ADR-0111). The summary job composes the
  * headline and body; email is rendered and sent by the job itself.
  */
 const schema = z.object({

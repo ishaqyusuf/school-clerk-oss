@@ -3,7 +3,7 @@ import { logger, schedules } from "@trigger.dev/sdk";
 import { runDueSummaries } from "@api/assistant/scheduled-summaries";
 
 /**
- * Scheduled Assistant summaries (ADR-0110). Every 15 minutes, sends each
+ * Scheduled Assistant summaries (ADR-0111). Every 15 minutes, sends each
  * opted-in user's summary once its local delivery time has passed. The
  * per-period delivery key makes overlapping and repeated runs a no-op.
  */
