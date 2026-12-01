@@ -4,6 +4,7 @@ import {
   assessmentPublicLinkRejected,
   assessmentPublicLinkRequested,
 } from "./assessment-public-link";
+import { assistantSummary } from "./assistant-summary";
 import { payrollPaymentCancelled } from "./payroll-payment-cancelled";
 import { payrollPaymentRecorded } from "./payroll-payment-recorded";
 import { servicePaymentCancelled } from "./service-payment-cancelled";
@@ -17,6 +18,7 @@ export const schoolClerkNotificationTypes = defineNotificationTypes({
   assessment_public_link_approved: assessmentPublicLinkApproved,
   assessment_public_link_rejected: assessmentPublicLinkRejected,
   assessment_public_link_requested: assessmentPublicLinkRequested,
+  assistant_summary: assistantSummary,
   payroll_payment_cancelled: payrollPaymentCancelled,
   payroll_payment_recorded: payrollPaymentRecorded,
   service_payment_cancelled: servicePaymentCancelled,
@@ -29,6 +31,7 @@ export const schoolClerkNotificationTypes = defineNotificationTypes({
 
 export * from "./shared";
 export * from "./assessment-public-link";
+export * from "./assistant-summary";
 export * from "./payroll-payment-cancelled";
 export * from "./payroll-payment-recorded";
 export * from "./service-payment-cancelled";

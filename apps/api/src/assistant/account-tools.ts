@@ -13,7 +13,7 @@ import {
 	studentPaymentDraft,
 	transferDraft,
 } from "@school-clerk/ai/contracts";
-import { Prisma, loadEligibilityTerm } from "@school-clerk/db";
+import { loadEligibilityTerm } from "@school-clerk/db";
 import { jsonValue, requestFingerprint } from "@school-clerk/db/assistant";
 import { classroomDisplayName } from "@school-clerk/utils";
 import { normalizeStudentDuplicateNameKey } from "@school-clerk/utils/student-duplicate-name";
@@ -31,6 +31,7 @@ import {
 	prepareSchoolExpenseCard,
 } from "./school-expenses";
 import { readOutstandingFees } from "./outstanding-fees";
+import { queryCollectionTotals } from "./collections-report";
 
 const matchLimit = 8;
 
@@ -319,57 +320,18 @@ async function readCollections(
 	)
 		throw new Error("Choose a date range of one year or less.");
 
-	const where = {
-		schoolProfileId: actor.schoolId,
-		deletedAt: null,
-		status: "PAID" as const,
-		...(term
-			? {
-					collectedSessionTermId: term.id,
-					collectedSchoolSessionId: term.sessionId,
-				}
-			: {}),
-		...(startDate && endDate
-			? { paymentDate: { gte: startDate, lt: endDate } }
-			: {}),
-	};
-	const [totals, feeTotals] = await Promise.all([
-		ctx.db.financePayment.groupBy({
-			by: ["payerType"],
-			where,
-			_sum: { amount: true },
-			_count: { _all: true },
-		}),
-		ctx.db.$queryRaw<{ title: string; total: Prisma.Decimal }[]>(
-			Prisma.sql`SELECT c.title, SUM(a.amount) AS total
-				FROM "FinancePayment" p
-				JOIN "FinancePaymentAllocation" a ON a."paymentId" = p.id
-				JOIN "FinanceCharge" c ON c.id = a."chargeId" AND c."schoolProfileId" = p."schoolProfileId"
-				WHERE p."schoolProfileId" = ${actor.schoolId} AND p."payerType" = 'STUDENT'
-					AND p.status = 'PAID' AND p."deletedAt" IS NULL AND a."deletedAt" IS NULL
-					${term ? Prisma.sql`AND p."collectedSessionTermId" = ${term.id} AND p."collectedSchoolSessionId" = ${term.sessionId}` : Prisma.empty}
-					${startDate && endDate ? Prisma.sql`AND p."paymentDate" >= ${startDate} AND p."paymentDate" < ${endDate}` : Prisma.empty}
-				GROUP BY c.title
-				ORDER BY total DESC, c.title ASC LIMIT 12`,
-		),
-	]);
-	const student = totals.find((total) => total.payerType === "STUDENT");
-	const salaries = totals.find((total) => total.payerType === "STAFF");
-	const expenses = totals.find((total) => total.payerType === "SCHOOL");
+	const totals = await queryCollectionTotals(ctx.db, actor.schoolId, {
+		term,
+		startDate,
+		endDate,
+	});
 	return {
 		period: term
 			? [term.session?.title, term.title].filter(Boolean).join(" · ")
 			: from === to
 				? from
 				: `${from} to ${to}`,
-		collected: Number(student?._sum.amount ?? 0),
-		studentPaymentEntries: student?._count._all ?? 0,
-		salariesPaid: Number(salaries?._sum.amount ?? 0),
-		expensesPaid: Number(expenses?._sum.amount ?? 0),
-		collectionsByFee: feeTotals.map((fee) => ({
-			fee: fee.title,
-			collected: Number(fee.total),
-		})),
+		...totals,
 	};
 }
 

@@ -758,6 +758,54 @@ model staff_term_sheet {
     transaction      transaction[]
 }
 
+// ---- assistant-summary.prisma ----
+/// A user's opt-in to a scheduled Assistant summary (ADR-0110).
+/// `deliveryTime` is "HH:mm" in `timeZone`; one row per school, user and kind.
+model AssistantSummarySubscription {
+    id String @id @default(uuid())
+
+    schoolProfileId String
+    userId          String
+
+    kind         String  // daily_collections | weekly_collections
+    enabled      Boolean @default(true)
+    deliveryTime String  @default("18:00")
+    timeZone     String  @default("Africa/Lagos")
+    inApp        Boolean @default(true)
+    email        Boolean @default(false)
+
+    createdAt DateTime? @default(now()) @db.Timestamp(0)
+    updatedAt DateTime? @updatedAt
+    deletedAt DateTime? @db.Timestamp(0)
+
+    @@unique([schoolProfileId, userId, kind])
+    @@index([enabled, kind])
+}
+
+/// One scheduled summary delivered (or claimed) per school, user, kind and
+/// period. The unique key makes repeated scheduler runs a no-op.
+model AssistantSummaryDelivery {
+    id String @id @default(uuid())
+
+    schoolProfileId String
+    userId          String
+    kind            String
+    periodKey       String // Lagos day "2026-12-01" or week start "2026-11-30"
+
+    status         String  @default("claimed") // claimed | sent | failed
+    preview        Boolean @default(false)
+    notificationId String?
+    emailStatus    String? // sent | console | failed | skipped
+    content        Json?
+    error          String?
+
+    createdAt DateTime  @default(now()) @db.Timestamp(0)
+    sentAt    DateTime? @db.Timestamp(0)
+
+    @@unique([schoolProfileId, userId, kind, periodKey])
+    @@index([schoolProfileId, createdAt])
+}
+
 // ---- enrollment.prisma ----
 enum EnrollmentLinkStatus {
     ACTIVE
@@ -2377,6 +2425,39 @@ model QaPurgeRun {
     errorCategory            String?
     createdAt                DateTime         @default(now()) @db.Timestamp(0)
     updatedAt                DateTime         @updatedAt
+}
+
+// ---- guardian-message.prisma ----
+/// One guardian message the School Assistant sent (or tried to send) after an
+/// operator approved the batch. `dedupeKey` makes an accidental resend a no-op:
+/// a fee reminder is keyed per guardian, student and Lagos calendar day, a
+/// payment receipt per guardian and payment. Failed rows release their key.
+model GuardianMessageDelivery {
+    id String @id @default(uuid())
+
+    schoolProfileId String
+    proposalId      String
+    sentByUserId    String
+
+    kind      String // fee_reminder | payment_receipt
+    channel   String // email | sms | whatsapp
+    dedupeKey String
+
+    guardianId  String
+    studentId   String
+    paymentId   String?
+    recipient   String
+    subject     String
+    status      String  @default("queued") // queued | sent | dry_run | failed
+    transport   String? // provider | qa | console | blocked
+    error       String?
+
+    createdAt DateTime  @default(now()) @db.Timestamp(0)
+    sentAt    DateTime? @db.Timestamp(0)
+
+    @@unique([schoolProfileId, dedupeKey])
+    @@index([schoolProfileId, createdAt])
+    @@index([proposalId])
 }
 
 // ---- finance.prisma ----

@@ -15,6 +15,7 @@ import {
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { authenticatedProcedure, createTRPCRouter } from "../init";
+import { assistantSummariesRouter } from "./assistant-summaries.routes";
 import { resolveAssistantActor } from "../../assistant/actor";
 import { decideProposal, readSavedActions } from "../../assistant/proposals";
 import { toUiMessages } from "../../assistant/messages";
@@ -30,6 +31,7 @@ import { assistantSettingsSchema } from "@school-clerk/ai/contracts";
 import { aiCapabilities, assistantRoleGuide } from "@school-clerk/ai";
 const id = z.string().min(1).max(191);
 export const assistantRouter = createTRPCRouter({
+	summaries: assistantSummariesRouter,
 	completeAccountAction: authenticatedProcedure
 		.input(accountActionDecision)
 		.mutation(({ ctx, input }) => completeAccountAction(ctx, input)),

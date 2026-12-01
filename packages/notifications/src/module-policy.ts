@@ -16,6 +16,8 @@ const notificationPolicies = {
   assessment_public_link_requested: { modules: ["ASSESSMENT_AND_EXAMS"], roles: ["admin"] },
   assessment_public_link_approved: { modules: ["ASSESSMENT_AND_EXAMS"] },
   assessment_public_link_rejected: { modules: ["ASSESSMENT_AND_EXAMS"] },
+  // Per-user scheduled summaries; the job scopes each section to the role.
+  assistant_summary: { modules: ["AI_ASSISTANT"], roles: ["admin", "accountant", "registrar"] },
 } satisfies Record<keyof typeof schoolClerkNotificationTypes, NotificationPolicy>;
 
 // `activity.<type>` notices (ADR-0093) follow the activity registry's read
