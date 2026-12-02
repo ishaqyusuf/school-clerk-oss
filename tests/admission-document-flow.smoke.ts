@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { mock } from "bun:test";
+import { resolve } from "node:path";
 
 const localDatabaseUrl =
   "postgresql://postgres:postgres@127.0.0.1:55432/school_clerk";
@@ -15,14 +16,19 @@ process.env.SCHOOL_SITE_ROOT_DOMAIN ??= "school-clerk-site.localhost";
 process.env.BLOB_READ_WRITE_TOKEN ??= "smoke-blob-token";
 delete process.env.RESEND_API_KEY;
 
-mock.module("@vercel/blob", () => ({
+const schoolSiteRoot = resolve(import.meta.dir, "../apps/school-site");
+
+// This harness calls the server entry points outside the Next.js module loader.
+mock.module(Bun.resolveSync("server-only", schoolSiteRoot), () => ({}));
+
+mock.module(Bun.resolveSync("@vercel/blob", schoolSiteRoot), () => ({
   put: async (key: string) => ({
     url: onePixelPngDataUrl,
     pathname: key,
   }),
 }));
 
-mock.module("next/headers", () => ({
+mock.module(Bun.resolveSync("next/headers", schoolSiteRoot), () => ({
   headers: async () =>
     new Headers({
       host: "smoke.school-clerk-site.localhost",
@@ -30,7 +36,7 @@ mock.module("next/headers", () => ({
     }),
 }));
 
-mock.module("next/navigation", () => ({
+mock.module(Bun.resolveSync("next/navigation", schoolSiteRoot), () => ({
   notFound: () => {
     throw new Error("NEXT_NOT_FOUND");
   },
@@ -174,6 +180,12 @@ async function main() {
       educationSystem: "k12",
       institutionType: "PRIMARY",
       languageOfInstruction: "English",
+      moduleConfiguration: {
+        create: {
+          enabledModules: ["STUDENT_MANAGEMENT", "ACADEMIC_PROGRAMS", "ADMISSION_ENROLLMENT"],
+          entitledModules: ["STUDENT_MANAGEMENT", "ACADEMIC_PROGRAMS", "ADMISSION_ENROLLMENT"],
+        },
+      },
       name: `Smoke School ${suffix}`,
       slug: `smoke-school-${suffix}`,
       subDomain: `smoke-${suffix}`,
@@ -466,6 +478,7 @@ async function main() {
     );
   } catch (error) {
     redirectUrl = extractRedirectUrl(error);
+    if (!redirectUrl) throw error;
   }
   assert.match(redirectUrl ?? "", new RegExp(`/enroll/${visibleLinkResult.code}`));
 
@@ -498,6 +511,7 @@ async function main() {
     );
   } catch (error) {
     manualRedirectUrl = extractRedirectUrl(error);
+    if (!manualRedirectUrl) throw error;
   }
   assert.match(manualRedirectUrl ?? "", new RegExp(`/enroll/${hiddenLinkResult.code}`));
 

@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 
 import { ParentSetupEmailForm } from "./parent-setup-form";
+import { ACTIVE_APPLICATION_STATUSES, classroomLabel } from "@/lib/enrollment/link";
 import { requireEnrollmentModules } from "@/lib/enrollment/module-access";
 import { canAccessModules, ModuleAccessDeniedError } from "@school-clerk/utils/module-config";
 import { EnrollmentFormClient } from "./enrollment-form-client";
@@ -13,17 +14,6 @@ import {
   CardHeader,
   CardTitle,
 } from "@school-clerk/ui/card";
-
-const ACTIVE_APPLICATION_STATUSES = ["SUBMITTED", "UNDER_REVIEW", "APPROVED"];
-
-function classroomName(classroomDepartment: any) {
-  return [
-    classroomDepartment?.classRoom?.name,
-    classroomDepartment?.departmentName,
-  ]
-    .filter(Boolean)
-    .join(" ");
-}
 
 function inferDocumentTypeFromLabel(label?: string | null) {
   const normalized = label?.toLowerCase() ?? "";
@@ -52,14 +42,13 @@ function normalizeDocumentType(value?: string | null, label?: string | null) {
 }
 
 async function getEnrollmentLink(code: string) {
-  const db = prisma as any;
-  const scope = await db.enrollmentLink.findFirst({
+  const scope = await prisma.enrollmentLink.findFirst({
     where: { code, status: "ACTIVE", deletedAt: null },
     select: { schoolProfileId: true },
   });
   if (!scope) return null;
   const access = await requireEnrollmentModules(scope.schoolProfileId);
-  const link = await db.enrollmentLink.findFirst({
+  const link = await prisma.enrollmentLink.findFirst({
     where: { code, schoolProfileId: scope.schoolProfileId, status: "ACTIVE", deletedAt: null },
     include: {
       schoolProfile: true,
@@ -78,7 +67,7 @@ async function getEnrollmentLink(code: string) {
 
   if (!link) return null;
 
-  const counts = await db.enrollmentApplication.groupBy({
+  const counts = await prisma.enrollmentApplication.groupBy({
     by: ["classRoomDepartmentId"],
     where: {
       enrollmentLinkId: link.id,
@@ -88,20 +77,20 @@ async function getEnrollmentLink(code: string) {
     _count: { id: true },
   });
   const totalCount = counts.reduce(
-    (sum: number, row: any) => sum + row._count.id,
+    (sum, row) => sum + row._count.id,
     0,
   );
   const countMap = new Map(
-    counts.map((row: any) => [row.classRoomDepartmentId, row._count.id]),
+    counts.map((row) => [row.classRoomDepartmentId, row._count.id]),
   );
 
   return {
     ...link,
     canSetupParentLogin: canAccessModules(access, ["PARENT_PORTAL"]),
     totalCount,
-    classrooms: link.classrooms.map((row: any) => ({
+    classrooms: link.classrooms.map((row) => ({
       ...row,
-      name: classroomName(row.classRoomDepartment),
+      name: classroomLabel(row.classRoomDepartment),
       used: countMap.get(row.classRoomDepartmentId) ?? 0,
     })),
   };
@@ -114,7 +103,7 @@ async function getSubmissionState(
 ) {
   if (!applicationId) return null;
 
-  const application = await (prisma as any).enrollmentApplication.findFirst({
+  const application = await prisma.enrollmentApplication.findFirst({
     where: {
       id: applicationId,
       schoolProfileId,
@@ -174,7 +163,7 @@ export default async function EnrollmentPage({
     link.capacityMode === "TOTAL" &&
     link.totalCapacity &&
     link.totalCount >= link.totalCapacity;
-  const classroomOptions = link.classrooms.map((classroom: any) => {
+  const classroomOptions = link.classrooms.map((classroom) => {
     const capacity =
       link.capacityMode === "PER_CLASSROOM"
         ? classroom.capacity
@@ -195,7 +184,7 @@ export default async function EnrollmentPage({
       requirementNotes: classroom.requirementNotes,
     };
   });
-  const documentRequirements = link.documentRequirements.map((requirement: any) => ({
+  const documentRequirements = link.documentRequirements.map((requirement) => ({
     id: requirement.id,
     label: requirement.label,
     description: requirement.description,
@@ -267,7 +256,7 @@ export default async function EnrollmentPage({
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
-              {link.classrooms.map((classroom: any) => {
+              {link.classrooms.map((classroom) => {
                 const capacity =
                   link.capacityMode === "PER_CLASSROOM"
                     ? classroom.capacity

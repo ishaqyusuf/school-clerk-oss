@@ -6,18 +6,8 @@ import {
 } from "@school-clerk/template-registry";
 import { prisma } from "@school-clerk/db";
 import { ModuleAccessDeniedError } from "@school-clerk/utils/module-config";
+import { ACTIVE_APPLICATION_STATUSES, classroomLabel } from "@/lib/enrollment/link";
 import { requireEnrollmentModules } from "../enrollment/module-access";
-
-const ACTIVE_APPLICATION_STATUSES = ["SUBMITTED", "UNDER_REVIEW", "APPROVED"];
-
-function classroomLabel(classroomDepartment: any) {
-  return [
-    classroomDepartment?.classRoom?.name,
-    classroomDepartment?.departmentName,
-  ]
-    .filter(Boolean)
-    .join(" ");
-}
 
 async function listVisibleAdmissionLinks(tenant: WebsiteTenantProfile) {
   if (!tenant.schoolProfileId) return [];
@@ -31,9 +21,8 @@ async function listVisibleAdmissionLinks(tenant: WebsiteTenantProfile) {
     throw error;
   }
 
-  const db = prisma as any;
   const now = new Date();
-  const links = await db.enrollmentLink.findMany({
+  const links = await prisma.enrollmentLink.findMany({
     where: {
       schoolProfileId: tenant.schoolProfileId,
       status: "ACTIVE",
@@ -57,10 +46,10 @@ async function listVisibleAdmissionLinks(tenant: WebsiteTenantProfile) {
 
   if (!links.length) return [];
 
-  const counts = await db.enrollmentApplication.groupBy({
+  const counts = await prisma.enrollmentApplication.groupBy({
     by: ["enrollmentLinkId", "classRoomDepartmentId"],
     where: {
-      enrollmentLinkId: { in: links.map((link: any) => link.id) },
+      enrollmentLinkId: { in: links.map((link) => link.id) },
       status: { in: ACTIVE_APPLICATION_STATUSES },
       deletedAt: null,
     },
@@ -69,7 +58,7 @@ async function listVisibleAdmissionLinks(tenant: WebsiteTenantProfile) {
   const linkCountMap = new Map<string, number>();
   const classroomCountMap = new Map<string, number>();
 
-  counts.forEach((row: any) => {
+  counts.forEach((row) => {
     linkCountMap.set(
       row.enrollmentLinkId,
       (linkCountMap.get(row.enrollmentLinkId) ?? 0) + row._count.id,
@@ -80,7 +69,7 @@ async function listVisibleAdmissionLinks(tenant: WebsiteTenantProfile) {
     );
   });
 
-  return links.flatMap((link: any) => {
+  return links.flatMap((link) => {
     const totalUsed = linkCountMap.get(link.id) ?? 0;
 
     if (
@@ -91,7 +80,7 @@ async function listVisibleAdmissionLinks(tenant: WebsiteTenantProfile) {
       return [];
     }
 
-    const openClassrooms = link.classrooms.filter((classroom: any) => {
+    const openClassrooms = link.classrooms.filter((classroom) => {
       if (link.capacityMode !== "PER_CLASSROOM" || !classroom.capacity) {
         return true;
       }
@@ -112,7 +101,7 @@ async function listVisibleAdmissionLinks(tenant: WebsiteTenantProfile) {
         href: `/enroll/${link.code}`,
         classroomCount: openClassrooms.length,
         classroomLabels: openClassrooms
-          .map((classroom: any) => classroomLabel(classroom.classRoomDepartment))
+          .map((classroom) => classroomLabel(classroom.classRoomDepartment))
           .filter(Boolean)
           .slice(0, 4),
         opensAt: link.opensAt?.toISOString() ?? null,

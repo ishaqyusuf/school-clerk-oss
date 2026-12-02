@@ -1,4 +1,5 @@
 import { prisma, type Prisma } from "@school-clerk/db";
+import { classroomLabel } from "@/lib/enrollment/link";
 import { requireEnrollmentModules } from "@/lib/enrollment/module-access";
 import { ModuleAccessDeniedError } from "@school-clerk/utils/module-config";
 import { renderToStream } from "@school-clerk/pdf";
@@ -42,15 +43,6 @@ function fullName(
 		},
 		format,
 	);
-}
-
-function classroomLabel(classroomDepartment: any) {
-  return [
-    classroomDepartment?.classRoom?.name,
-    classroomDepartment?.departmentName,
-  ]
-    .filter(Boolean)
-    .join(" ");
 }
 
 function formatDate(value?: Date | string | null) {
@@ -118,7 +110,7 @@ export async function GET(req: NextRequest) {
     throw error;
   }
 
-  const application = await (prisma as any).enrollmentApplication.findFirst({
+  const application = await prisma.enrollmentApplication.findFirst({
     where: { ...applicationWhere, schoolProfileId: scope.schoolProfileId },
     include: {
       classRoomDepartment: {
@@ -189,7 +181,7 @@ export async function GET(req: NextRequest) {
     studentName,
   };
   const customTemplateRequest = preferredTemplateId
-    ? await (prisma as any).customDocumentTemplateRequest.findFirst({
+    ? await prisma.customDocumentTemplateRequest.findFirst({
         where: {
           builtTemplateId: preferredTemplateId,
           deletedAt: null,

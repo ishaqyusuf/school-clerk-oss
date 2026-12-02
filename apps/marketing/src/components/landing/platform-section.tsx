@@ -185,7 +185,7 @@ export function PlatformSection() {
                       Parent portal
                     </p>
                     <p className="text-sm font-semibold text-foreground">
-                      Amina's school overview
+                      Amina&apos;s school overview
                     </p>
                   </div>
                   <span className="rounded-full bg-accent px-2.5 py-1 text-[10px] font-semibold text-accent-foreground">

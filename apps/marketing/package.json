@@ -27,7 +27,6 @@
     "@tailwindcss/postcss": "^4",
     "tailwindcss": "^4.1.17",
     "eslint": "^9",
-    "eslint-config-next": "^16.5.0",
-    "@eslint/eslintrc": "^3"
+    "eslint-config-next": "^16.5.0"
   }
 }

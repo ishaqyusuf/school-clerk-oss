@@ -14,7 +14,6 @@ export function BrandLogo({
   tone = "auto",
 }: BrandLogoProps) {
   const sharedProps = {
-    alt: "School Clerk",
     width: size,
     height: size,
     priority,
@@ -23,13 +22,19 @@ export function BrandLogo({
 
   if (tone === "dark") {
     return (
-      <Image src="/brand-mark.svg" className={className} {...sharedProps} />
+      <Image
+        alt="School Clerk"
+        src="/brand-mark.svg"
+        className={className}
+        {...sharedProps}
+      />
     );
   }
 
   if (tone === "light") {
     return (
       <Image
+        alt="School Clerk"
         src="/brand-mark-inverse.svg"
         className={className}
         {...sharedProps}
@@ -40,11 +45,13 @@ export function BrandLogo({
   return (
     <>
       <Image
+        alt="School Clerk"
         src="/brand-mark.svg"
         className={className ? `${className} dark:hidden` : "dark:hidden"}
         {...sharedProps}
       />
       <Image
+        alt="School Clerk"
         src="/brand-mark-inverse.svg"
         className={
           className ? `hidden ${className} dark:block` : "hidden dark:block"

@@ -4,9 +4,10 @@ import { put } from "@vercel/blob";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { createElement } from "react";
+import { ACTIVE_APPLICATION_STATUSES, classroomLabel } from "./link";
 import { requireEnrollmentModules } from "./module-access";
 
-import { prisma } from "@school-clerk/db";
+import { prisma, type Prisma } from "@school-clerk/db";
 import { AdmissionSubmissionEmail } from "@school-clerk/email";
 import { render } from "@school-clerk/email/render";
 import {
@@ -17,7 +18,6 @@ import {
 	getEmailDeliveryRoutes,
 } from "@school-clerk/utils";
 
-const ACTIVE_APPLICATION_STATUSES = ["SUBMITTED", "UNDER_REVIEW", "APPROVED"];
 const MAX_DOCUMENT_SIZE_BYTES = 10 * 1024 * 1024;
 const DOCUMENT_FILE_EXTENSIONS = new Map([
 	["application/pdf", "pdf"],
@@ -94,26 +94,6 @@ function formatAgeMonths(months: number) {
 	return `${months} month${months === 1 ? "" : "s"}`;
 }
 
-function getApplicableDocumentRequirements(
-	requirements: any[],
-	classRoomDepartmentId: string,
-) {
-	return requirements.filter(
-		(requirement) =>
-			!requirement.classRoomDepartmentId ||
-			requirement.classRoomDepartmentId === classRoomDepartmentId,
-	);
-}
-
-function classroomLabel(classroomDepartment: any) {
-	return [
-		classroomDepartment?.classRoom?.name,
-		classroomDepartment?.departmentName,
-	]
-		.filter(Boolean)
-		.join(" ");
-}
-
 function inferDocumentTypeFromLabel(label?: string | null) {
 	const normalized = label?.toLowerCase() ?? "";
 
@@ -144,9 +124,13 @@ function normalizeDocumentType(value?: string | null, label?: string | null) {
 	return inferDocumentTypeFromLabel(label);
 }
 
+type EnrollmentLinkWithClassrooms = Prisma.EnrollmentLinkGetPayload<{
+	include: { classrooms: true };
+}>;
+
 function assertClassAgeRequirement(input: {
-	classroom: any;
-	link: any;
+	classroom: EnrollmentLinkWithClassrooms["classrooms"][number];
+	link: EnrollmentLinkWithClassrooms;
 	studentDob: Date;
 }) {
 	if (
@@ -280,8 +264,10 @@ async function sendAdmissionSubmissionEmail(input: {
 	}
 }
 
-
-async function assertCapacity(link: any, classRoomDepartmentId: string) {
+async function assertCapacity(
+	link: EnrollmentLinkWithClassrooms,
+	classRoomDepartmentId: string,
+) {
 	const baseWhere = {
 		enrollmentLinkId: link.id,
 		status: { in: ACTIVE_APPLICATION_STATUSES },
@@ -289,7 +275,7 @@ async function assertCapacity(link: any, classRoomDepartmentId: string) {
 	};
 
 	if (link.capacityMode === "TOTAL") {
-		const count = await (prisma as any).enrollmentApplication.count({
+		const count = await prisma.enrollmentApplication.count({
 			where: baseWhere,
 		});
 
@@ -301,9 +287,9 @@ async function assertCapacity(link: any, classRoomDepartmentId: string) {
 	}
 
 	const classroom = link.classrooms.find(
-		(row: any) => row.classRoomDepartmentId === classRoomDepartmentId,
+		(row) => row.classRoomDepartmentId === classRoomDepartmentId,
 	);
-	const count = await (prisma as any).enrollmentApplication.count({
+	const count = await prisma.enrollmentApplication.count({
 		where: {
 			...baseWhere,
 			classRoomDepartmentId,
@@ -367,8 +353,7 @@ export async function submitEnrollmentApplication(
 	code: string,
 	formData: FormData,
 ) {
-	const db = prisma as any;
-	const link = await db.enrollmentLink.findFirst({
+	const link = await prisma.enrollmentLink.findFirst({
 		where: { code, status: "ACTIVE", deletedAt: null },
 		include: {
 			schoolProfile: true,
@@ -400,7 +385,7 @@ export async function submitEnrollmentApplication(
 
 	const classRoomDepartmentId = textValue(formData, "classRoomDepartmentId");
 	const selectedClassroom = link.classrooms.find(
-		(classroom: any) =>
+		(classroom) =>
 			classroom.classRoomDepartmentId === classRoomDepartmentId,
 	);
 
@@ -458,12 +443,13 @@ export async function submitEnrollmentApplication(
 		file: File;
 		requirementId: string;
 	}[] = [];
-	const applicableRequirements = getApplicableDocumentRequirements(
-		link.documentRequirements,
-		classRoomDepartmentId,
+	const applicableRequirements = link.documentRequirements.filter(
+		(requirement) =>
+			!requirement.classRoomDepartmentId ||
+			requirement.classRoomDepartmentId === classRoomDepartmentId,
 	);
 	const applicableRequirementIds = new Set(
-		applicableRequirements.map((requirement: any) => requirement.id),
+		applicableRequirements.map((requirement) => requirement.id),
 	);
 
 	for (const [key, entryValue] of formData.entries()) {
@@ -526,7 +512,7 @@ export async function submitEnrollmentApplication(
 	}
 
 	await requireEnrollmentModules(link.schoolProfileId);
-	const application = await db.enrollmentApplication.create({
+	const application = await prisma.enrollmentApplication.create({
 		data: {
 			id: applicationId,
 			schoolProfileId: link.schoolProfileId,

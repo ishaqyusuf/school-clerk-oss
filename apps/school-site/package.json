@@ -23,11 +23,11 @@
     "next": "^16.5.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
+    "server-only": "^0.0.1",
     "zod": "3.25.64",
     "@school-clerk/events": "workspace:*"
   },
   "devDependencies": {
-    "@eslint/eslintrc": "^3",
     "@tailwindcss/postcss": "^4",
     "@types/node": "^24.7.2",
     "@types/react": "^19",

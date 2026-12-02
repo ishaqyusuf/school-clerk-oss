@@ -6,7 +6,7 @@ import { sendEnrollmentParentSetupEmail } from "./parent-setup-email";
 export type ParentSetupState = { status: "idle" | "success" | "error"; message: string };
 
 export async function requestParentSetupEmail(
-  code: string, applicationId: string, _previous: ParentSetupState, _form: FormData,
+  code: string, applicationId: string,
 ): Promise<ParentSetupState> {
   try {
     await requestEnrollmentParentSetup({ code, applicationId }, (message) =>
