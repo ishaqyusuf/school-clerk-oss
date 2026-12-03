@@ -1,16 +1,15 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { useQueryState } from "nuqs";
 import { FormProvider, useForm } from "react-hook-form";
 
 import { resetCookie } from "@/actions/cookies/auth-cookie";
 import { normalizeAuthReturnTo } from "@school-clerk/utils/auth-return-to";
-import { authClient } from "@/auth/client";
-import { getFirstPermittedHref } from "@/components/sidebar/links";
+import dynamic from "next/dynamic";
+import type { QuickLoginUser } from "./dev-email-combobox";
 import { SubmitButton } from "@/components/submit-button";
-import { Button } from "@school-clerk/ui/button";
 import { ThemeSwitch } from "@/components/theme-switch";
 import { loginWithPasswordAction } from "./actions";
 import {
@@ -20,14 +19,6 @@ import {
 import { Alert, AlertDescription } from "@school-clerk/ui/alert";
 import { Badge } from "@school-clerk/ui/badge";
 import { Checkbox } from "@school-clerk/ui/checkbox";
-import {
-  Command,
-  CommandEmpty,
-  CommandGroup,
-  CommandInput,
-  CommandItem,
-  CommandList,
-} from "@school-clerk/ui/command";
 import {
   Field,
   FieldContent,
@@ -41,17 +32,11 @@ import {
   InputGroupButton,
   InputGroupInput,
 } from "@school-clerk/ui/input-group";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@school-clerk/ui/popover";
 import { Separator } from "@school-clerk/ui/separator";
 import {
   ArrowRight,
   BadgeCheck,
   Building2,
-  ChevronsUpDown,
   Eye,
   EyeOff,
   Lock,
@@ -59,12 +44,16 @@ import {
   ShieldCheck,
 } from "lucide-react";
 
-type QuickLoginUser = {
-  id: string;
-  email: string;
-  name: string | null;
-  role: string | null;
-};
+const DevEmailCombobox = dynamic(() => import("./dev-email-combobox"));
+
+function loadPasswordSignIn() {
+  return Promise.all([import("@/auth/client"), import("@/components/sidebar/links")]);
+}
+
+function prefetchPasswordSignIn() {
+  // Submission awaits the same modules and handles a failed load in the form.
+  void loadPasswordSignIn().catch(() => {});
+}
 
 type ClientProps = {
   initialEmail?: string;
@@ -218,6 +207,7 @@ export function Client({
         return true;
       }
 
+      const [{ authClient }, { getFirstPermittedHref }] = await loadPasswordSignIn();
       const resp = await authClient.signIn.email({
         email,
         password,
@@ -515,6 +505,8 @@ export function Client({
                   <SubmitButton
                     type="submit"
                     className="w-full flex-row gap-2"
+                    onMouseEnter={selectedUserCanQuickLogin ? undefined : prefetchPasswordSignIn}
+                    onFocus={selectedUserCanQuickLogin ? undefined : prefetchPasswordSignIn}
                     isSubmitting={isLoading}
                   >
                     {selectedUserCanQuickLogin
@@ -542,113 +534,6 @@ export function Client({
         </section>
       </main>
     </div>
-  );
-}
-
-function DevEmailCombobox({
-  onSelect,
-  passwordlessAvailable,
-  users,
-  value,
-}: {
-  onSelect: (user: QuickLoginUser) => void;
-  passwordlessAvailable: boolean;
-  users: QuickLoginUser[];
-  value: string;
-}) {
-  const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState("");
-  const selectedUser = users.find((user) => user.id === value) ?? null;
-  const normalizedQuery = query.trim().toLowerCase();
-  const filteredUsers = useMemo(() => {
-    if (!normalizedQuery) {
-      return users.slice(0, 30);
-    }
-
-    return users
-      .filter((user) =>
-        [user.name ?? "", user.email, user.role ?? "User"]
-          .join(" ")
-          .toLowerCase()
-          .includes(normalizedQuery),
-      )
-      .slice(0, 30);
-  }, [normalizedQuery, users]);
-
-  function selectUser(user: QuickLoginUser) {
-    onSelect(user);
-    setQuery("");
-    setOpen(false);
-  }
-
-  return (
-    <Field>
-      <FieldLabel htmlFor="email">Local account picker</FieldLabel>
-      <FieldDescription className="break-words">
-        {passwordlessAvailable
-          ? "Local QA: pick an @ishaq.qa.test account to sign in without a password."
-          : "Select an existing account for this school, then enter its password to sign in."}
-      </FieldDescription>
-      <Popover open={open} onOpenChange={setOpen}>
-        <PopoverTrigger asChild>
-          <Button
-            aria-expanded={open}
-            id="email"
-            className="min-h-11 w-full justify-between px-3 text-left font-normal"
-            type="button"
-            variant="outline"
-          >
-            <span className="min-w-0 truncate">
-              {selectedUser?.email ?? "Select account"}
-            </span>
-            <ChevronsUpDown className="size-4 shrink-0 text-muted-foreground" />
-          </Button>
-        </PopoverTrigger>
-        <PopoverContent
-          align="start"
-          className="w-96 max-w-[calc(100vw-2rem)] p-1"
-        >
-          <Command shouldFilter={false}>
-            <CommandInput
-              onValueChange={setQuery}
-              placeholder="Search account"
-              value={query}
-            />
-            <CommandList>
-              {filteredUsers.length > 0 ? (
-                <CommandGroup>
-                  {filteredUsers.map((user) => (
-                    <CommandItem
-                      key={user.id}
-                      className="min-h-11"
-                      onSelect={() => selectUser(user)}
-                      value={user.email}
-                    >
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-medium">
-                          {user.name || user.email} - {user.role || "User"}
-                        </p>
-                        <p className="truncate text-xs text-muted-foreground">
-                          {user.email}
-                        </p>
-                      </div>
-                      <Badge
-                        variant="secondary"
-                        className="shrink-0 capitalize"
-                      >
-                        {user.role || "User"}
-                      </Badge>
-                    </CommandItem>
-                  ))}
-                </CommandGroup>
-              ) : (
-                <CommandEmpty>No accounts found.</CommandEmpty>
-              )}
-            </CommandList>
-          </Command>
-        </PopoverContent>
-      </Popover>
-    </Field>
   );
 }
 

@@ -5,7 +5,6 @@ import { TailwindIndicator } from "@/components/tailwind-indicator";
 import { NuqsAdapter } from "nuqs/adapters/next/app";
 
 import { cn } from "@school-clerk/ui/cn";
-import { NotificationsProvider } from "@school-clerk/notifications-react";
 import { Toaster } from "@school-clerk/ui/toaster";
 import { Providers } from "./providers";
 
@@ -102,12 +101,10 @@ export default function RootLayout({
         style={fontStacks}
       >
         <NuqsAdapter>
-          <NotificationsProvider>
-            <Providers locale="en">
-              <StaticTrpc />
-              <EventsProvider>{children}</EventsProvider>
-            </Providers>
-          </NotificationsProvider>
+          <Providers locale="en">
+            <StaticTrpc />
+            <EventsProvider>{children}</EventsProvider>
+          </Providers>
           <Toaster />
 
           <TailwindIndicator />
